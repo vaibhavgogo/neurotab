@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "NeuroTab",
+  "version": "1.0",
+  "description": "Intent-aware cognitive tab workspace engine",
+  "permissions": [
+    "tabs",
+    "storage",
+    "tabGroups",
+    "history"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "NeuroTab"
+  }
+}
