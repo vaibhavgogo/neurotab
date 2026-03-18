@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>NeuroTab</title>
+  <style>
+    body {
+      font-family: Arial;
+      width: 250px;
+      padding: 15px;
+      background: #0f172a;
+      color: white;
+    }
+    h2 {
+      margin-bottom: 10px;
+    }
+    .box {
+      margin: 10px 0;
+      padding: 10px;
+      border-radius: 8px;
+      background: #1e293b;
+    }
+    .highlight {
+      font-size: 20px;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <h2> NeuroTab</h2>
+
+  <div class="box">
+    Focus Score: <span id="focus" class="highlight">--</span>%
+  </div>
+
+  <div class="box">
+    Total Time: <span id="time">--</span> sec
+  </div>
+
+  <div class="box">
+    Distraction Index: <span id="distraction">--</span>
+  </div>
+<div class="box">
+  Focus Tab:
+  <div id="focusTab" class="highlight">--</div>
+</div>
+  <script src="popup.js"></script>
+</body>
+</html>
