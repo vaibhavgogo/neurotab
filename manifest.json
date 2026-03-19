@@ -7,7 +7,8 @@
     "tabs",
     "storage",
     "tabGroups",
-    "history"
+    "history","notifications"
+    
   ],
   "background": {
     "service_worker": "background.js"
