@@ -1,60 +1,213 @@
-<!DOCTYPE html>
+<!doctype html>
 <html>
-<head>
-  <title>NeuroTab</title>
-  <style>
-    body {
-      font-family: Arial;
-      width: 250px;
-      padding: 15px;
-      background: #0f172a;
-      color: white;
-    }
-    h2 {
-      margin-bottom: 10px;
-    }
-    .box {
-      margin: 10px 0;
-      padding: 10px;
-      border-radius: 8px;
-      background: #1e293b;
-    }
-    .highlight {
-      font-size: 20px;
-      font-weight: bold;
-    }
-  </style>
-</head>
-<body>
-  <h2> NeuroTab</h2>
+  <head>
+    <title>NeuroTab</title>
+    <style>
+      body {
+        font-family: "Segoe UI", sans-serif;
+        width: 300px;
+        padding: 15px;
+        background: #0f172a;
+        color: white;
+        animation: fadeIn 0.3s ease;
+      }
 
-  <div class="box">
-    Focus Score: <span id="focus" class="highlight">--</span>%
-  </div>
+      h2 {
+        text-align: center;
+        margin-bottom: 10px;
+      }
 
-  <div class="box">
-    Total Time: <span id="time">--</span> sec
-  </div>
+      #focus {
+        font-size: 20px;
+        font-weight: bold;
+      }
+      @keyframes fadeIn {
+        from {
+          opacity: 0;
+          transform: scale(0.95);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1);
+        }
+      }
+      .highlight {
+        font-size: 18px;
+        font-weight: bold;
+        transition: all 0.3s ease;
+      }
+      #summary {
+        font-size: 13px;
+        color: #cbd5f5;
+      }
+      .box:hover {
+        transform: translateY(-2px);
+        transition: 0.2s;
+      }
+      .green {
+        color: #22c55e;
+        text-shadow: 0 0 8px #22c55e;
+      }
+      .red {
+        color: #ef4444;
+        text-shadow: 0 0 8px #ef4444;
+      }
+      .orange {
+        color: #f59e0b;
+        text-shadow: 0 0 8px #f59e0b;
+      }
+      .box {
+        margin: 10px 0;
+        padding: 10px;
+        border-radius: 12px;
+        background: linear-gradient(145deg, #1e293b, #0f172a);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+        transition: 0.2s;
+      }
 
-  <div class="box">
-    Distraction Index: <span id="distraction">--</span>
-  </div>
-<div class="box">
-  Focus Tab:
-  <div id="focusTab" class="highlight">--</div>
-</div>
-<div class="box">
-  Categories:
-  <div id="categories"></div>
-</div>
-<div class="box">
-  Current Mode:
-  <div id="intent" class="highlight">--</div>
-</div>
-<div class="box">
-  <button id="toggleFocus">Toggle Focus Mode</button>
-</div>
-<button id="resetSession">Reset Session</button>
-  <script src="popup.js"></script>
-</body>
+      button {
+        width: 100%;
+        padding: 8px;
+        border-radius: 10px;
+        border: none;
+        cursor: pointer;
+        background: linear-gradient(135deg, #3b82f6, #2563eb);
+        color: white;
+        margin-top: 6px;
+        transition: all 0.2s ease;
+      }
+
+      button:hover {
+        transform: scale(1.03);
+      }
+      #liveStatus {
+        font-size: 12px;
+        color: #22c55e;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      #liveDot {
+        width: 8px;
+        height: 8px;
+        background: #22c55e;
+        border-radius: 50%;
+        animation: pulse 1.2s infinite;
+      }
+
+      @keyframes pulse {
+        0% {
+          transform: scale(1);
+          opacity: 1;
+        }
+        50% {
+          transform: scale(1.6);
+          opacity: 0.4;
+        }
+        100% {
+          transform: scale(1);
+          opacity: 1;
+        }
+      }
+      .box:hover {
+        transform: translateY(-3px) scale(1.01);
+      }
+
+      #focusBar {
+        transition:
+          width 0.5s ease,
+          background 0.5s ease;
+      }
+      #focusTab {
+        font-weight: bold;
+        color: #60a5fa;
+        text-shadow: 0 0 6px #60a5fa;
+        font-size: 13px;
+        word-break: break-word;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .topTab {
+        cursor: pointer;
+        transition: 0.2s;
+      }
+
+      .topTab:hover {
+        color: #4ade80;
+        text-decoration: underline;
+      }
+      hr {
+        border: 0;
+        height: 1px;
+        background: #334155;
+        margin: 10px 0;
+      }
+      button:active {
+        transform: scale(0.96);
+      }
+    </style>
+  </head>
+
+  <body>
+    <h2>NeuroTab</h2>
+
+    <div class="box">
+      Mode:
+      <div id="intent" class="highlight">--</div>
+    </div>
+
+    <div class="box">
+      Focus Tab:
+      <div id="focusTab">--</div>
+    </div>
+
+    <div class="box">
+      Focus Score: <span id="focus">--</span>%
+      <div
+        style="
+          height: 6px;
+          background: #334155;
+          margin-top: 5px;
+          border-radius: 4px;
+        "
+      >
+        <div
+          id="focusBar"
+          style="
+            height: 6px;
+            background: #22c55e;
+            width: 0%;
+            border-radius: 4px;
+          "
+        ></div>
+      </div>
+    </div>
+
+    <div class="box">Time: <span id="time">--</span></div>
+
+    <div class="box">Distraction: <span id="distraction">--</span></div>
+    <div class="box">
+      Summary:
+      <div id="summary">--</div>
+    </div>
+
+    <div class="box">
+      Categories:
+      <div id="categories"></div>
+    </div>
+    <div id="liveStatus">
+      <div id="liveDot"></div>
+      Live Tracking
+    </div>
+    <div class="box">
+      Top Tabs:
+      <div id="topTabs">--</div>
+    </div>
+    <button id="toggleFocus">Toggle Focus Mode</button>
+    <button id="resetSession">Reset Session</button>
+
+    <script src="popup.js"></script>
+  </body>
 </html>

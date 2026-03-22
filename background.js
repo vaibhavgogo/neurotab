@@ -6,16 +6,56 @@ let timer = null;
 const tabData = {};
 let saveTimer = null;
 let groupedTabs = new Set();
+let lastNotificationTime = 0;
+let lastIntent = "";
+
+const SESSION_ID = Date.now();
+const SESSION_START = SESSION_ID;
+const DISTRACTION_THRESHOLD = 20;
+const MAX_TABS = 100;
+chrome.storage.local.set({
+  SESSION_START: SESSION_START,
+});
+function enforceLimit() {
+  const entries = Object.entries(tabData);
+
+  if (entries.length > MAX_TABS) {
+    entries
+      .sort((a, b) => a[1].lastActive - b[1].lastActive)
+      .slice(0, entries.length - MAX_TABS)
+      .forEach(([id]) => delete tabData[id]);
+  }
+}
+chrome.runtime.onStartup.addListener(() => {
+  console.log("New session started");
+});
 chrome.storage.local.get(["tabData"], (result) => {
   if (result.tabData) {
-    Object.assign(tabData, result.tabData);
+    for (let id in result.tabData) {
+      if (!result.tabData[id].sessionId) {
+        result.tabData[id].sessionId = SESSION_ID;
+      }
+      if (result.tabData[id].sessionId === SESSION_ID) {
+        tabData[id] = result.tabData[id];
+      }
+    }
+
     console.log("Loaded tabData from storage:", tabData);
   }
 });
+function shouldNotify(intent) {
+  const now = Date.now();
+  if (intent !== lastIntent || now - lastNotificationTime > 15000) {
+    lastNotificationTime = now;
+    lastIntent = intent;
+    return true;
+  }
+  return false;
+}
 
 function classifyTab(url, title) {
-  url = url.toLowerCase();
-  title = title.toLowerCase();
+  url = (url || "").toLowerCase();
+  title = (title || "").toLowerCase();
 
   if (
     url.includes("wikipedia") ||
@@ -46,9 +86,13 @@ function classifyTab(url, title) {
   ) {
     return "Social";
   }
-
+  if (url.includes("youtube")) {
+    if (title.includes("lecture") || title.includes("tutorial")) {
+      return "Study";
+    }
+    return "Entertainment";
+  }
   if (
-    url.includes("youtube") ||
     url.includes("netflix") ||
     url.includes("primevideo") ||
     title.includes("video") ||
@@ -59,6 +103,7 @@ function classifyTab(url, title) {
 
   return "Other";
 }
+
 function showNotification(message) {
   chrome.notifications.create({
     type: "basic",
@@ -80,12 +125,10 @@ function updateTabCategory(tabId) {
 
     tabData[tabId].title = tab.title || "No Title";
     tabData[tabId].url = tab.url || "";
-    tabData[tabId].category = classifyTab(tab.url, tab.title);
+    tabData[tabId].category = classifyTab(tab.url || "", tab.title || "");
+
     tabData[tabId].lastActive = Date.now();
-
-    chrome.storage.local.set({ tabData: tabData });
-
-    console.log("Updated category:", tabData[tabId]);
+    tabData[tabId].sessionId = SESSION_ID;
   });
 }
 function groupByCategory(tabData) {
@@ -93,6 +136,7 @@ function groupByCategory(tabData) {
 
   for (let tabId in tabData) {
     const tab = tabData[tabId];
+    if (tab.sessionId !== SESSION_ID) continue;
     const category = tab.category || "Other";
 
     if (!groups[category]) {
@@ -118,7 +162,7 @@ function getColor(category) {
       return "grey";
   }
 }
-function detectIntent(tabdata) {
+function detectIntent(tabData) {
   let categoryTime = {};
   let totalTime = 0;
   let totalSwitches = 0;
@@ -126,12 +170,17 @@ function detectIntent(tabdata) {
   const TIME_WINDOW = 5 * 60 * 1000;
   for (let tabId in tabData) {
     const tab = tabData[tabId];
-    if (!tab.lastActive || now - tab.lastActive > TIME_WINDOW) {
-      continue;
-    }
-    const category = tab.category || "Other";
-    const time = tab.timeSpent || 0;
 
+    if (!tab.lastActive) continue;
+    if (tab.lastActive < SESSION_START) continue;
+    if (now - tab.lastActive > TIME_WINDOW) continue;
+
+    const category = tab.category || "Other";
+    let time = tab.timeSpent || 0;
+
+    if (parseInt(tabId) === currentTabId && tabStartTime) {
+      time += Date.now() - tabStartTime;
+    }
     totalTime += time;
     totalSwitches += tab.switchCount || 0;
 
@@ -151,16 +200,44 @@ function detectIntent(tabdata) {
     }
   }
   let focusRatio = totalTime > 0 ? maxTime / totalTime : 0;
-
-  if (focusRatio > 0.6 && totalSwitches < 15) {
+  const CONSISTENCY_BONUS = totalSwitches < 8 ? 1.1 : 1;
+  focusRatio *= CONSISTENCY_BONUS;
+  if (focusRatio > 0.7 && totalSwitches < 10 && totalTime > 20000) {
     return dominantCategory + " Mode";
   }
 
-  if (totalSwitches > 20) {
+  if (totalSwitches > DISTRACTION_THRESHOLD || focusRatio < 0.3) {
     return "Distracted Mode ⚠️";
   }
 
   return "Mixed Mode";
+}
+function cleanOldTabs() {
+  const now = Date.now();
+  const TIME_LIMIT = 10 * 60 * 1000;
+
+  for (let tabId in tabData) {
+    const tab = tabData[tabId];
+
+    if (!tab || tab.sessionId !== SESSION_ID) {
+      delete tabData[tabId];
+      continue;
+    }
+
+    if (now - tab.lastActive > TIME_LIMIT) {
+      chrome.tabs.get(parseInt(tabId), (t) => {
+        if (chrome.runtime.lastError || !t) {
+          delete tabData[tabId];
+        }
+      });
+    }
+  }
+
+  saveData();
+}
+function cleanupAndLimit() {
+  cleanOldTabs();
+  enforceLimit();
 }
 async function groupTabsByCategory() {
   const tabs = await chrome.tabs.query({});
@@ -188,7 +265,11 @@ async function groupTabsByCategory() {
           title: category,
           color: getColor(category),
         });
-        tabIds.forEach((id) => groupedTabs.add(id));
+        tabIds.forEach((id) => {
+          if (!tabData[id]) {
+            groupedTabs.delete(id);
+          }
+        });
       } catch (err) {
         console.log("Grouping error:", err);
       }
@@ -200,18 +281,44 @@ chrome.action.onClicked.addListener(() => {
   groupedTabs.clear();
   console.log("Reset grouping memory");
   groupTabsByCategory();
-  updateIntent();
+  updateIntentDebounced();
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
-  delete tabData[tabId];
+  const now = Date.now();
 
-  chrome.storage.local.set({ tabData: tabData });
-  updateIntent();
+  if (tabId === currentTabId && tabStartTime) {
+    const timeSpent = now - tabStartTime;
+
+    if (tabData[tabId]) {
+      tabData[tabId].timeSpent += timeSpent;
+    }
+  }
+
+  delete tabData[tabId];
+  groupedTabs.delete(tabId);
+  saveData();
+  updateIntentDebounced();
 });
+function nudgeBackToFocus(focusTabId) {
+  if (!focusTabId) return;
+
+  chrome.tabs.get(focusTabId, (tab) => {
+    if (!tab) return;
+
+    chrome.tabs.update(focusTabId, { active: true });
+  });
+}
 function updateIntent() {
   const intent = detectIntent(tabData);
-
   chrome.storage.local.set({ intent: intent });
+}
+function saveData() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    chrome.storage.local.set({ tabData });
+  }, 1000);
+  const metrics = calculateFocusMetrics(tabData);
+  chrome.storage.local.set({ focusMetrics: metrics });
 }
 function calculateFocusMetrics(tabData) {
   let totaltime = 0,
@@ -220,26 +327,37 @@ function calculateFocusMetrics(tabData) {
     tabcount = 0;
   for (const tabId in tabData) {
     const data = tabData[tabId];
-    totaltime += data.timeSpent;
+    if (data.sessionId !== SESSION_ID) continue;
+    let time = data.timeSpent;
+
+    if (parseInt(tabId) === currentTabId && tabStartTime) {
+      time += Date.now() - tabStartTime;
+    }
+
+    totaltime += time;
     totalswitches += data.switchCount;
     tabcount++;
-    if (data.timeSpent > maxtime) {
-      maxtime = data.timeSpent;
+
+    if (time > maxtime) {
+      maxtime = time;
     }
   }
   let focusScore = 0;
 
   if (totaltime > 0) {
-    focusScore = (maxtime / totaltime) * 100;
+    const consistency = Math.max(0.3, 1 - totalswitches / 50);
+    const depth = maxtime / totaltime;
+
+    focusScore = depth * consistency * 100;
   }
   let distractionScore = 0;
-  if (totalswitches > 0) {
+  if (tabcount > 0 && totalswitches > 0) {
     distractionScore = (totalswitches / tabcount) * 100;
   }
   return {
     totaltime,
-    focusScore: focusScore.toFixed(2),
-    distractionIndex: distractionScore.toFixed(2),
+    focusScore: parseFloat(focusScore.toFixed(2)),
+    distractionScore: parseFloat(distractionScore.toFixed(2)),
   };
 }
 function getFocusTab(tabData) {
@@ -247,6 +365,7 @@ function getFocusTab(tabData) {
   let focusTabId = null;
 
   for (let tabId in tabData) {
+    if (tabData[tabId].sessionId !== SESSION_ID) continue;
     if (tabData[tabId].timeSpent > maxTime) {
       maxTime = tabData[tabId].timeSpent;
       focusTabId = tabId;
@@ -255,8 +374,18 @@ function getFocusTab(tabData) {
 
   return focusTabId;
 }
+let intentTimer = null;
+
+function updateIntentDebounced() {
+  clearTimeout(intentTimer);
+  intentTimer = setTimeout(() => {
+    const intent = detectIntent(tabData);
+    chrome.storage.local.set({ intent });
+  }, 500);
+}
 chrome.tabs.onActivated.addListener((activeInfo) => {
   const newTabId = activeInfo.tabId;
+
   const now = Date.now();
 
   if (currentTabId !== null && tabStartTime !== null) {
@@ -282,56 +411,62 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
     };
   }
 
-  tabData[newTabId].switchCount += 1;
+  if (
+    tabData[newTabId].lastActive &&
+    tabData[newTabId].sessionId === SESSION_ID
+  ) {
+    tabData[newTabId].switchCount = (tabData[newTabId].switchCount || 0) + 1;
+  }
   chrome.tabs.get(newTabId, (tab) => {
-    if (tab) {
-      tabData[newTabId].title = tab.title || "No Title";
-      tabData[newTabId].url = tab.url || "";
+    if (chrome.runtime.lastError || !tab) return;
 
-      tabData[newTabId].category = classifyTab(tab.url, tab.title);
+    tabData[newTabId].title = tab.title || "No Title";
+    tabData[newTabId].url = tab.url || "";
+    tabData[newTabId].category = classifyTab(tab.url || "", tab.title || "");
+    tabData[newTabId].lastActive = Date.now();
 
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(() => {
-        chrome.storage.local.set({ tabData });
-      }, 1000);
+    tabData[newTabId].sessionId = SESSION_ID;
+
+    const intent = detectIntent(tabData);
+
+    const focusTabId = getFocusTab(tabData);
+
+    saveData();
+    chrome.storage.local.set({
+      intent,
+      focusTabId,
+    });
+
+    const canNotify = shouldNotify(intent);
+
+    if (intent.includes("Distracted") && canNotify) {
+      showNotification(" You are getting distracted!");
     }
-  });
-  const metrics = calculateFocusMetrics(tabData);
-  console.log("Focus Metrics:", metrics);
-  const intent = detectIntent(tabData);
 
-  chrome.storage.local.set({
-    tabData: tabData,
-    intent: intent,
-  });
-  if (intent.includes("Distracted")) {
-    showNotification("⚠️ You are getting distracted!");
-  }
+    if ((intent.includes("Study") || intent.includes("Coding")) && canNotify) {
+      showNotification(" You are in focus mode!");
+    }
 
-  if (intent.includes("Study") || intent.includes("Coding")) {
-    showNotification("🎯 You are in focus mode!");
-  }
-  tabData[newTabId].lastActive = Date.now();
-  chrome.storage.local.get(["focusMode"], (res) => {
-    if (res.focusMode) {
-      const intent = detectIntent(tabData);
-
-      if (intent.includes("Distracted")) {
-        chrome.tabs.remove(newTabId);
-        updateIntent();
+    chrome.storage.local.get(["focusMode"], (res) => {
+      if (res.focusMode) {
+        nudgeBackToFocus(focusTabId);
       }
-    }
+    });
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      cleanupAndLimit();
+    }, 1500);
   });
-  updateTabCategory(newTabId);
-  updateIntent();
 });
+
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === "complete") {
     clearTimeout(timer);
-    updateTabCategory(newTabId);
-    updateIntent();
+    updateTabCategory(tabId);
+    updateIntentDebounced();
     timer = setTimeout(() => {
       groupTabsByCategory();
     }, 1500);
   }
 });
+setInterval(cleanupAndLimit, 60000);
