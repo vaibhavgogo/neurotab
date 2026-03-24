@@ -1,184 +1,234 @@
-function calculateFocusMetrics(tabData, SESSION_ID) {
-  let totaltime = 0;
-  let maxTime = 0;
-  let totalSwitches = 0;
-  let tabCount = 0;
+document.addEventListener("DOMContentLoaded", () => {
+  function calculateFocusMetrics(tabData, SESSION_ID) {
+    let totaltime = 0;
+    let maxTime = 0;
+    let totalSwitches = 0;
+    let tabCount = 0;
 
-  for (let tabId in tabData) {
-    const data = tabData[tabId];
+    for (let tabId in tabData) {
+      const data = tabData[tabId];
 
-    if (data.sessionId !== SESSION_ID) continue;
+      if (data.sessionId !== SESSION_ID) continue;
 
-    totaltime += data.timeSpent;
-    totalSwitches += data.switchCount;
-    tabCount++;
+      totaltime += data.timeSpent;
+      totalSwitches += data.switchCount;
+      tabCount++;
 
-    if (data.timeSpent > maxTime) {
-      maxTime = data.timeSpent;
-    }
-  }
-
-  let focusScore;
-  let distractionIndex;
-  if (totaltime === 0 && tabCount === 1) {
-    focusScore = 100;
-    distractionIndex = 0;
-  } else {
-    focusScore = totaltime > 0 ? (maxTime / totaltime) * 100 : 0;
-    distractionIndex = tabCount > 0 ? totalSwitches / tabCount : 0;
-  }
-  return {
-    totaltime,
-    focusScore: focusScore.toFixed(2),
-    distractionIndex: distractionIndex.toFixed(2),
-  };
-}
-const intentEl = document.getElementById("intent");
-
-function generateSummary(intent, focusScore, distraction) {
-  if (intent.includes("Distracted")) {
-    return " You're switching too often. Try focusing on one task.";
-  }
-
-  if (focusScore > 70) {
-    return " Great focus! Keep it up.";
-  }
-
-  if (focusScore > 40) {
-    return " Decent focus, but can improve.";
-  }
-
-  return " Try reducing distractions.";
-}
-function getFocusTab(tabData, SESSION_ID) {
-  let maxTime = 0;
-  let focusTabId = null;
-
-  for (let tabId in tabData) {
-    const data = tabData[tabId];
-
-    if (data.sessionId !== SESSION_ID) continue;
-    if (data.timeSpent > maxTime) {
-      maxTime = data.timeSpent;
-      focusTabId = tabId;
-    }
-  }
-
-  return focusTabId;
-}
-function groupByCategory(tabData, SESSION_ID) {
-  const groups = {};
-
-  for (let tabId in tabData) {
-    const tab = tabData[tabId];
-
-    if (tab.sessionId !== SESSION_ID) continue;
-
-    const category = tab.category || "Other";
-
-    if (!groups[category]) {
-      groups[category] = [];
+      if (data.timeSpent > maxTime) {
+        maxTime = data.timeSpent;
+      }
     }
 
-    groups[category].push(tab);
+    let focusScore;
+    let distractionIndex;
+    if (totaltime === 0 && tabCount === 1) {
+      focusScore = 100;
+      distractionIndex = 0;
+    } else {
+      focusScore = totaltime > 0 ? (maxTime / totaltime) * 100 : 0;
+      distractionIndex = tabCount > 0 ? totalSwitches / tabCount : 0;
+    }
+    return {
+      totaltime,
+      focusScore: focusScore.toFixed(2),
+      distractionIndex: distractionIndex.toFixed(2),
+    };
   }
+  const intentEl = document.getElementById("intent");
 
-  return groups;
-}
-const btn = document.getElementById("toggleFocus");
-let isToggling = false;
+  function generateSummary(intent, focusScore, distraction) {
+    if (intent.includes("Distracted")) {
+      return " You're switching too often. Try focusing on one task.";
+    }
 
-chrome.storage.local.get(["focusMode"], (res) => {
-  btn.innerText = res.focusMode ? "Disable Focus Mode" : "Enable Focus Mode";
-});
+    if (focusScore > 70) {
+      return " Great focus! Keep it up.";
+    }
 
-btn.addEventListener("click", () => {
-  if (isToggling) return;
-  isToggling = true;
+    if (focusScore > 40) {
+      return " Decent focus, but can improve.";
+    }
+
+    return " Try reducing distractions.";
+  }
+  function getFocusTab(tabData, SESSION_ID) {
+    let maxTime = 0;
+    let focusTabId = null;
+
+    for (let tabId in tabData) {
+      const data = tabData[tabId];
+
+      if (data.sessionId !== SESSION_ID) continue;
+      if (data.timeSpent > maxTime) {
+        maxTime = data.timeSpent;
+        focusTabId = tabId;
+      }
+    }
+
+    return focusTabId;
+  }
+  function groupByCategory(tabData, SESSION_ID) {
+    const groups = {};
+
+    for (let tabId in tabData) {
+      const tab = tabData[tabId];
+
+      if (tab.sessionId !== SESSION_ID) continue;
+
+      const category = tab.category || "Other";
+
+      if (!groups[category]) {
+        groups[category] = [];
+      }
+
+      groups[category].push(tab);
+    }
+
+    return groups;
+  }
+  const btn = document.getElementById("toggleFocus");
+  let isToggling = false;
 
   chrome.storage.local.get(["focusMode"], (res) => {
-    const newState = !(res.focusMode || false);
+    btn.innerText = res.focusMode ? "Disable Focus Mode" : "Enable Focus Mode";
+  });
 
-    chrome.storage.local.set({ focusMode: newState }, () => {
-      showToast("Focus Mode: " + (newState ? "ON" : "OFF"));
+  btn.addEventListener("click", () => {
+    if (isToggling) return;
+    isToggling = true;
 
-      btn.innerText = newState ? "Disable Focus Mode" : "Enable Focus Mode";
+    chrome.storage.local.get(["focusMode"], (res) => {
+      const newState = !(res.focusMode || false);
 
-      isToggling = false;
+      chrome.storage.local.set({ focusMode: newState }, () => {
+        showToast("Focus Mode: " + (newState ? "ON" : "OFF"));
+
+        btn.innerText = newState ? "Disable Focus Mode" : "Enable Focus Mode";
+
+        isToggling = false;
+      });
     });
   });
-});
-document.getElementById("resetSession").addEventListener("click", () => {
-  const confirmReset = confirm("Reset your session data?");
+  document.getElementById("resetSession").addEventListener("click", () => {
+    const confirmReset = confirm("Reset your session data?");
 
-  if (!confirmReset) return;
+    if (!confirmReset) return;
 
-  const newSessionStart = Date.now();
+    const newSessionStart = Date.now();
 
-  chrome.storage.local.set(
-    {
-      tabData: {},
-      intent: "Fresh Start",
-      SESSION_START: newSessionStart,
-    },
-    () => {
-      chrome.runtime.reload();
-    },
-  );
-});
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    if (!tabs || tabs.length === 0) return;
+    chrome.storage.local.set(
+      {
+        tabData: {},
+        intent: "Fresh Start",
+        SESSION_START: newSessionStart,
+      },
+      () => {
+        chrome.runtime.reload();
+      },
+    );
+  });
+  chrome.runtime.onInstalled.addListener(() => {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      if (!tabs || tabs.length === 0) return;
 
-    const tab = tabs[0];
-    const tabId = tab.id;
+      const tab = tabs[0];
+      const tabId = tab.id;
 
-    currentTabId = tabId;
-    tabStartTime = Date.now();
+      currentTabId = tabId;
+      tabStartTime = Date.now();
 
-    if (!tabData[tabId]) {
-      tabData[tabId] = {
-        timeSpent: 0,
-        switchCount: 0,
-      };
+      if (!tabData[tabId]) {
+        tabData[tabId] = {
+          timeSpent: 0,
+          switchCount: 0,
+        };
+      }
+
+      tabData[tabId].title = tab.title || "";
+      tabData[tabId].url = tab.url || "";
+      tabData[tabId].category = classifyTab(tab.url || "", tab.title || "");
+      tabData[tabId].lastActive = Date.now();
+      tabData[tabId].sessionId = SESSION_ID;
+
+      saveData();
+    });
+  });
+  setInterval(() => {
+    chrome.storage.local.get(["focusMetrics", "tabData"], (res) => {
+      if (!res.focusMetrics) return;
+
+      const { totaltime, focusScore, distractionScore } = res.focusMetrics;
+      const focusEl = document.getElementById("focusScore");
+      if (focusEl) {
+        focusEl.textContent = Number(focusScore).toFixed(1) + "%";
+      }
+      const timeEl = document.getElementById("time");
+      if (timeEl) {
+        timeEl.textContent = Number(totaltime / 60000).toFixed(1) + " min";
+      }
+      renderChart(res.tabData);
+    });
+  }, 1000);
+  function renderChart(tabData) {
+    const container = document.getElementById("chart");
+    if (!container) {
+      console.warn("⚠️ #chart element not found");
+      return;
+    }
+    const categoryTime = {};
+
+    for (let id in tabData) {
+      const tab = tabData[id];
+      const cat = tab.category || "Other";
+
+      categoryTime[cat] = (categoryTime[cat] || 0) + (tab.timeSpent || 0);
     }
 
-    tabData[tabId].title = tab.title || "";
-    tabData[tabId].url = tab.url || "";
-    tabData[tabId].category = classifyTab(tab.url || "", tab.title || "");
-    tabData[tabId].lastActive = Date.now();
-    tabData[tabId].sessionId = SESSION_ID;
+    container.innerHTML = "";
+    if (Object.keys(categoryTime).length === 0) {
+      container.innerHTML = "<p>No data yet</p>";
+      return;
+    }
+    for (let cat in categoryTime) {
+      const percent = (categoryTime[cat] / 1000).toFixed(0);
 
-    saveData();
-  });
-});
-function showToast(msg) {
-  const el = document.createElement("div");
-  el.innerText = msg;
-  el.style.position = "fixed";
-  el.style.bottom = "10px";
-  el.style.left = "10px";
-  el.style.background = "#222";
-  el.style.color = "#fff";
-  el.style.padding = "8px";
-  el.style.borderRadius = "6px";
+      const bar = document.createElement("div");
+      bar.style.width = percent + "%";
+      bar.style.background = getColor(cat);
+      bar.style.margin = "4px";
+      bar.textContent = cat;
 
-  document.body.appendChild(el);
+      container.appendChild(bar);
+    }
+  }
+  function showToast(msg) {
+    const el = document.createElement("div");
+    el.innerText = msg;
+    el.style.position = "fixed";
+    el.style.bottom = "10px";
+    el.style.left = "10px";
+    el.style.background = "#222";
+    el.style.color = "#fff";
+    el.style.padding = "8px";
+    el.style.borderRadius = "6px";
 
-  setTimeout(() => el.remove(), 2000);
-}
-function renderCategories(tabData, SESSION_ID) {
-  const groups = groupByCategory(tabData, SESSION_ID);
-  let html = "";
-  const totalTabs =
-    Object.keys(groups).reduce((sum, key) => sum + groups[key].length, 0) || 1;
+    document.body.appendChild(el);
 
-  for (let category in groups) {
-    const count = groups[category].length;
+    setTimeout(() => el.remove(), 2000);
+  }
+  function renderCategories(tabData, SESSION_ID) {
+    const groups = groupByCategory(tabData, SESSION_ID);
+    let html = "";
+    const totalTabs =
+      Object.keys(groups).reduce((sum, key) => sum + groups[key].length, 0) ||
+      1;
 
-    const percent = (count / totalTabs) * 100; // ⭐ percentage
+    for (let category in groups) {
+      const count = groups[category].length;
 
-    html += `
+      const percent = (count / totalTabs) * 100; // ⭐ percentage
+
+      html += `
       <div style="margin:6px 0;">
         <b>${category}</b>: ${count}
         <div style="height:6px;background:#333;border-radius:4px;overflow:hidden;">
@@ -186,154 +236,170 @@ function renderCategories(tabData, SESSION_ID) {
         </div>
       </div>
     `;
-  }
-
-  document.getElementById("categories").innerHTML = html;
-}
-function applyIntentColor(intent) {
-  const el = document.getElementById("intent");
-
-  el.classList.remove("green", "red", "orange");
-
-  if (intent.includes("Study") || intent.includes("Coding")) {
-    el.classList.add("green");
-  } else if (intent.includes("Distracted")) {
-    el.classList.add("red");
-  } else {
-    el.classList.add("orange");
-  }
-}
-let lastIntent = "";
-let lastFocus = "";
-
-function loadUI() {
-  chrome.storage.local.get(["tabData", "intent", "SESSION_START"], (result) => {
-    const SESSION_START = result.SESSION_START || 0;
-    let tabData = result.tabData || {};
-    const intent = result.intent || "Unknown";
-    const filteredData = {};
-    for (let id in tabData) {
-      const tab = tabData[id];
-
-      if (!tab.lastActive) continue;
-      if (tab.lastActive < SESSION_START) continue;
-
-      filteredData[id] = tab;
     }
 
-    tabData = filteredData;
-    const SESSION_ID = SESSION_START;
-    if (intent !== lastIntent) {
-      document.getElementById("intent").innerText = intent;
-      applyIntentColor(intent);
-      lastIntent = intent;
-    }
+    document.getElementById("categories").innerHTML = html;
+  }
+  function applyIntentColor(intent) {
+    const el = document.getElementById("intent");
 
-    const focusTabId = getFocusTab(tabData, SESSION_ID);
-    let focusTitle = "No active tabs";
+    el.classList.remove("green", "red", "orange");
 
-    if (focusTabId && tabData[focusTabId]) {
-      focusTitle = tabData[focusTabId].title;
+    if (intent.includes("Study") || intent.includes("Coding")) {
+      el.classList.add("green");
+    } else if (intent.includes("Distracted")) {
+      el.classList.add("red");
     } else {
-      const firstTab = Object.values(tabData)[0];
-      if (firstTab) focusTitle = firstTab.title;
+      el.classList.add("orange");
     }
+  }
+  let lastIntent = "";
+  let lastFocus = "";
 
-    if (focusTitle.length > 40) {
-      focusTitle = focusTitle.slice(0, 40) + "...";
-    }
-    const focusEl = document.getElementById("focusTab");
+  function loadUI() {
+    chrome.storage.local.get(
+      ["tabData", "intent", "SESSION_START"],
+      (result) => {
+        const SESSION_START = result.SESSION_START || 0;
+        let tabData = result.tabData || {};
+        const intent = result.intent || "Unknown";
+        const filteredData = {};
+        for (let id in tabData) {
+          const tab = tabData[id];
 
-    if (focusEl) {
-      focusEl.innerHTML = " " + focusTitle;
+          if (!tab.lastActive) continue;
+          if (tab.lastActive < SESSION_START) continue;
 
-      // UI styling
-      focusEl.style.cursor = "pointer";
-      focusEl.style.fontWeight = "bold";
-      focusEl.style.transition = "0.2s";
-      focusEl.title = "Click to switch to your most productive tab";
-
-      // hover effect
-      focusEl.onmouseenter = () => {
-        focusEl.style.color = "#4ade80";
-      };
-
-      focusEl.onmouseleave = () => {
-        focusEl.style.color = "white";
-      };
-
-      // click action
-      focusEl.onclick = () => {
-        if (focusTabId) {
-          chrome.tabs.update(parseInt(focusTabId), { active: true });
+          filteredData[id] = tab;
         }
-      };
+
+        tabData = filteredData;
+        const SESSION_ID = SESSION_START;
+        if (intent !== lastIntent) {
+          document.getElementById("intent").innerText = intent;
+          applyIntentColor(intent);
+          lastIntent = intent;
+        }
+
+        const focusTabId = getFocusTab(tabData, SESSION_ID);
+        let focusTitle = "No active tabs";
+
+        if (focusTabId && tabData[focusTabId]) {
+          focusTitle = tabData[focusTabId].title;
+        } else {
+          const firstTab = Object.values(tabData)[0];
+          if (firstTab) focusTitle = firstTab.title;
+        }
+
+        if (focusTitle.length > 40) {
+          focusTitle = focusTitle.slice(0, 40) + "...";
+        }
+        const focusEl = document.getElementById("focusTab");
+
+        if (focusEl) {
+          focusEl.innerHTML = " " + focusTitle;
+
+          // UI styling
+          focusEl.style.cursor = "pointer";
+          focusEl.style.fontWeight = "bold";
+          focusEl.style.transition = "0.2s";
+          focusEl.title = "Click to switch to your most productive tab";
+
+          // hover effect
+          focusEl.onmouseenter = () => {
+            focusEl.style.color = "#4ade80";
+          };
+
+          focusEl.onmouseleave = () => {
+            focusEl.style.color = "white";
+          };
+
+          // click action
+          focusEl.onclick = () => {
+            if (focusTabId) {
+              chrome.tabs.update(parseInt(focusTabId), { active: true });
+            }
+          };
+        }
+
+        const metrics = calculateFocusMetrics(tabData, SESSION_ID);
+        const groups = groupByCategory(tabData, SESSION_ID);
+        const score = parseFloat(metrics.focusScore);
+        const bar = document.getElementById("focusBar");
+
+        if (bar) {
+          bar.style.width = score + "%";
+
+          if (score > 70) {
+            bar.style.background = "#22c55e";
+          } else if (score > 40) {
+            bar.style.background = "#f59e0b";
+          } else {
+            bar.style.background = "#ef4444";
+          }
+        }
+        let summary = "";
+
+        if (metrics.focusScore > 70) {
+          summary = " Deep focus session. Keep it up!";
+        } else if (metrics.focusScore > 40) {
+          summary = " Decent focus, but can improve.";
+        } else {
+          summary = " High distraction detected.";
+        }
+        document.getElementById("distraction").innerText =
+          metrics.distractionIndex;
+        document.getElementById("summary").innerText =
+          metrics.totaltime > 0
+            ? `${summary} (${Math.floor(metrics.totaltime / 60000)} mins)`
+            : "Start browsing to see insights ";
+
+        document.getElementById("focus").innerText = metrics.focusScore;
+
+        const topTabs = getTopTabs(tabData, SESSION_ID);
+
+        let topHtml = " ";
+
+        topTabs.forEach(([id, tab]) => {
+          topHtml += ` <span data-id="${id}" class="topTab">${tab.title}</span><br>`;
+        });
+        document.getElementById("time").textContent = formatTime(
+          metrics.totaltime,
+        );
+        document.getElementById("topTabs").innerHTML = topHtml;
+        document.querySelectorAll(".topTab").forEach((el) => {
+          el.onclick = () => {
+            chrome.tabs.update(parseInt(el.dataset.id), { active: true });
+          };
+        });
+        renderCategories(tabData, SESSION_ID);
+      },
+    );
+    console.log("UI Loaded");
+  }
+  function formatTime(ms) {
+    const totalSeconds = Math.floor(ms / 1000);
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+
+    if (mins > 0) {
+      return `${mins}m ${secs}s`;
     }
+    return `${secs}s`;
+  }
+  function getTopTabs(tabData, SESSION_ID) {
+    return Object.entries(tabData)
+      .filter(([_, tab]) => tab.sessionId === SESSION_ID)
+      .sort((a, b) => b[1].timeSpent - a[1].timeSpent)
+      .slice(0, 3);
+  }
 
-    const metrics = calculateFocusMetrics(tabData, SESSION_ID);
-    const groups = groupByCategory(tabData, SESSION_ID);
-    const score = parseFloat(metrics.focusScore);
-    const bar = document.getElementById("focusBar");
-
-    if (bar) {
-      bar.style.width = score + "%";
-
-      if (score > 70) {
-        bar.style.background = "#22c55e";
-      } else if (score > 40) {
-        bar.style.background = "#f59e0b";
-      } else {
-        bar.style.background = "#ef4444";
+  loadUI();
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local") {
+      if (changes.tabData || changes.intent) {
+        loadUI();
       }
     }
-    let summary = "";
-
-    if (metrics.focusScore > 70) {
-      summary = " Deep focus session. Keep it up!";
-    } else if (metrics.focusScore > 40) {
-      summary = " Decent focus, but can improve.";
-    } else {
-      summary = " High distraction detected.";
-    }
-    document.getElementById("distraction").innerText = metrics.distractionIndex;
-    document.getElementById("summary").innerText =
-      metrics.totaltime > 0
-        ? `${summary} (${Math.floor(metrics.totaltime / 60000)} mins)`
-        : "Start browsing to see insights ";
-
-    document.getElementById("focus").innerText = metrics.focusScore;
-
-    const topTabs = getTopTabs(tabData, SESSION_ID);
-
-    let topHtml = " ";
-
-    topTabs.forEach(([id, tab]) => {
-      topHtml += ` <span data-id="${id}" class="topTab">${tab.title}</span><br>`;
-    });
-    document.getElementById("time").textContent =
-      (metrics.totaltime / 60000).toFixed(1) + " min";
-    document.getElementById("topTabs").innerHTML = topHtml;
-    document.querySelectorAll(".topTab").forEach((el) => {
-      el.onclick = () => {
-        chrome.tabs.update(parseInt(el.dataset.id), { active: true });
-      };
-    });
-    renderCategories(tabData, SESSION_ID);
   });
-  console.log("UI Loaded");
-}
-function getTopTabs(tabData, SESSION_ID) {
-  return Object.entries(tabData)
-    .filter(([_, tab]) => tab.sessionId === SESSION_ID)
-    .sort((a, b) => b[1].timeSpent - a[1].timeSpent)
-    .slice(0, 3);
-}
-
-loadUI();
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local") {
-    if (changes.tabData || changes.intent) {
-      loadUI();
-    }
-  }
 });
