@@ -89,10 +89,24 @@ document.addEventListener("DOMContentLoaded", () => {
   const btn = document.getElementById("toggleFocus");
   let isToggling = false;
 
+  // 🔹 Function to update button UI
+  function updateButton(state) {
+    btn.innerText = state ? "Disable Focus Mode" : "Enable Focus Mode";
+  }
+
+  // 🔹 Initial load
   chrome.storage.local.get(["focusMode"], (res) => {
-    btn.innerText = res.focusMode ? "Disable Focus Mode" : "Enable Focus Mode";
+    updateButton(res.focusMode || false);
   });
 
+  // 🔹 Listen for external changes (VERY IMPORTANT)
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === "local" && changes.focusMode) {
+      updateButton(changes.focusMode.newValue);
+    }
+  });
+
+  // 🔹 Toggle logic
   btn.addEventListener("click", () => {
     if (isToggling) return;
     isToggling = true;
@@ -101,9 +115,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const newState = !(res.focusMode || false);
 
       chrome.storage.local.set({ focusMode: newState }, () => {
-        showToast("Focus Mode: " + (newState ? "ON" : "OFF"));
+        if (chrome.runtime.lastError) {
+          console.error(chrome.runtime.lastError);
+          isToggling = false;
+          return;
+        }
 
-        btn.innerText = newState ? "Disable Focus Mode" : "Enable Focus Mode";
+        showToast("Focus Mode: " + (newState ? "ON" : "OFF"));
+        updateButton(newState);
 
         isToggling = false;
       });
@@ -171,10 +190,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }, 1000);
   function renderChart(tabData) {
     const container = document.getElementById("chart");
-    if (!container) {
-      console.warn("⚠️ #chart element not found");
-      return;
-    }
+
+    if (!container) return;
+
     const categoryTime = {};
 
     for (let id in tabData) {
@@ -185,20 +203,58 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     container.innerHTML = "";
-    if (Object.keys(categoryTime).length === 0) {
+
+    const total = Object.values(categoryTime).reduce((a, b) => a + b, 0);
+    if (total === 0) {
       container.innerHTML = "<p>No data yet</p>";
       return;
     }
-    for (let cat in categoryTime) {
-      const percent = (categoryTime[cat] / 1000).toFixed(0);
 
+    for (let cat in categoryTime) {
+      const percent = ((categoryTime[cat] / total) * 100).toFixed(1);
+      if (percent <= 0.1) continue;
       const bar = document.createElement("div");
+
+      bar.style.display = "flex";
+      bar.style.justifyContent = "space-between";
+      bar.style.alignItems = "center";
+
       bar.style.width = percent + "%";
       bar.style.background = getColor(cat);
-      bar.style.margin = "4px";
-      bar.textContent = cat;
+      bar.style.margin = "6px 0";
+      bar.style.padding = "6px 10px";
+      bar.style.borderRadius = "8px";
+      bar.style.color = "white";
+      bar.style.fontSize = "12px";
+      bar.style.whiteSpace = "nowrap";
+      bar.style.overflow = "hidden";
+      bar.style.transition = "width 0.5s ease";
+      bar.style.minWidth = "80px";
+
+      bar.innerHTML = `
+      <span>${cat}</span>
+      <span>${percent}%</span>
+    `;
 
       container.appendChild(bar);
+      bar.style.width = "0%";
+      setTimeout(() => {
+        bar.style.width = percent + "%";
+      }, 50);
+    }
+  }
+  function getColor(category) {
+    switch (category) {
+      case "Study":
+        return "blue";
+      case "Coding":
+        return "green";
+      case "Entertainment":
+        return "red";
+      case "Social":
+        return "yellow";
+      default:
+        return "grey";
     }
   }
   function showToast(msg) {
@@ -373,6 +429,7 @@ document.addEventListener("DOMContentLoaded", () => {
           };
         });
         renderCategories(tabData, SESSION_ID);
+        renderChart(tabData);
       },
     );
     console.log("UI Loaded");

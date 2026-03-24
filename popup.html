@@ -11,7 +11,14 @@
         color: white;
         animation: fadeIn 0.3s ease;
       }
+      #chart div {
+        transition: 0.3s;
+      }
 
+      #chart div:hover {
+        transform: scale(1.03);
+        opacity: 0.9;
+      }
       h2 {
         text-align: center;
         margin-bottom: 10px;
@@ -196,6 +203,10 @@
     <div class="box">
       Categories:
       <div id="categories"></div>
+    </div>
+    <div class="box">
+      Activity Chart:
+      <div id="chart" height="100"></div>
     </div>
     <div id="liveStatus">
       <div id="liveDot"></div>

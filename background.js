@@ -2,12 +2,15 @@ console.log("NeuroTab background running 🚀");
 
 let currentTabId = null;
 let tabStartTime = null;
+let distractionTimer = null;
 let timer = null;
+let isRedirecting = false;
 const tabData = {};
 let saveTimer = null;
 let intentHistory = [];
 let groupedTabs = new Set();
 let lastNotificationTime = 0;
+let realFocusTabId = null;
 let lastIntent = "";
 let lastGroupedIntent = "";
 let groupingCooldown = false;
@@ -339,7 +342,10 @@ function nudgeBackToFocus(focusTabId) {
   if (!Number.isInteger(id)) return;
 
   chrome.tabs.get(id, (tab) => {
-    if (chrome.runtime.lastError || !tab) return;
+    if (chrome.runtime.lastError || !tab) {
+      realFocusTabId = currentTabId;
+      return;
+    }
 
     chrome.tabs.update(id, { active: true });
   });
@@ -513,21 +519,42 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
     tabData[newTabId].category = classifyTab(tab.url || "", tab.title || "");
     tabData[newTabId].lastActive = Date.now();
     tabData[newTabId].sessionId = SESSION_ID;
+    const intentNow = detectIntent(tabData);
 
-    const focusTabId = getFocusTab(tabData);
-
+    if (intentNow.includes("Study") || intentNow.includes("Coding")) {
+      realFocusTabId = newTabId;
+    }
     saveData();
 
     updateIntentDebounced();
 
-    chrome.storage.local.set({ focusTabId });
-
     chrome.storage.local.get(["focusMode"], (res) => {
-      if (res.focusMode) {
-        nudgeBackToFocus(focusTabId);
+      if (!res.focusMode || isRedirecting) return;
+
+      clearTimeout(distractionTimer);
+
+      if (
+        intentNow === "Distracted Mode ⚠️" &&
+        realFocusTabId &&
+        realFocusTabId !== newTabId
+      ) {
+        // ⏳ Wait 3 seconds before blocking
+        distractionTimer = setTimeout(() => {
+          if (realFocusTabId && realFocusTabId !== newTabId) {
+            console.log("🚫 Blocking distraction after delay");
+
+            isRedirecting = true;
+
+            nudgeBackToFocus(realFocusTabId);
+            showNotification("⚠️ Back to focus!");
+
+            setTimeout(() => {
+              isRedirecting = false;
+            }, 1000);
+          }
+        }, 3000);
       }
     });
-
     clearTimeout(timer);
     timer = setTimeout(cleanupAndLimit, 1500);
   });
