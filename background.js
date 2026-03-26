@@ -209,7 +209,7 @@ function detectIntent(tabData) {
     let time = tab.timeSpent || 0;
 
     if (parseInt(tabId) === currentTabId && tabStartTime) {
-      time += Date.now() - tabStartTime;
+      time += now - tabStartTime;
     }
     totalTime += time;
     totalSwitches += tab.switchCount || 0;
@@ -232,7 +232,7 @@ function detectIntent(tabData) {
   let focusRatio = totalTime > 0 ? maxTime / totalTime : 0;
   const CONSISTENCY_BONUS = totalSwitches < 8 ? 1.1 : 1;
   focusRatio *= CONSISTENCY_BONUS;
-  if (focusRatio > 0.7 && totalSwitches < 10 && totalTime > 20000) {
+  if (focusRatio > 0.7 && totalSwitches < 10 && totalTime > 5000) {
     return dominantCategory + " Mode";
   }
 
@@ -354,15 +354,18 @@ function updateIntent() {
   const intent = detectIntent(tabData);
   chrome.storage.local.set({ intent: intent });
 }
+let lastSave = 0;
 function saveData() {
-  clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    chrome.storage.local.set({ tabData });
-  }, 1000);
-  const metrics = calculateFocusMetrics(tabData);
-  chrome.storage.local.set({ focusMetrics: metrics });
+  const now = Date.now();
+
+  if (now - lastSave < 1000) return;
+  lastSave = now;
+  chrome.storage.local.set({ tabData: tabData });
+  chrome.storage.local.set({ focusMetrics: calculateFocusMetrics(tabData) });
 }
+
 function calculateFocusMetrics(tabData) {
+  const now = Date.now();
   let totaltime = 0,
     maxtime = 0,
     totalswitches = 0,
@@ -370,10 +373,10 @@ function calculateFocusMetrics(tabData) {
   for (const tabId in tabData) {
     const data = tabData[tabId];
     if (data.sessionId !== SESSION_ID) continue;
-    let time = data.timeSpent;
+    let time = data.timeSpent || 0;
 
     if (parseInt(tabId) === currentTabId && tabStartTime) {
-      time += Date.now() - tabStartTime;
+      time += now - tabStartTime;
     }
 
     totaltime += time;
@@ -389,19 +392,26 @@ function calculateFocusMetrics(tabData) {
   if (totaltime > 0) {
     const consistency = Math.max(0.3, 1 - totalswitches / 50);
     const depth = maxtime / totaltime;
+    const switchPenalty = Math.min(1, totalswitches / 10);
+    const stability = 1 - switchPenalty * 0.5;
 
-    focusScore = depth * consistency * 100;
+    focusScore = depth * consistency * stability * 100;
   }
   let distractionScore = 0;
   if (tabcount > 0 && totalswitches > 0) {
     distractionScore = (totalswitches / tabcount) * 100;
   }
-  if (totaltime < 10000) {
-    return {
-      totaltime,
-      focusScore: 0,
-      distractionScore: 0,
-    };
+  console.log(totaltime, focusScore, distractionScore);
+
+  if (totaltime > 0) {
+    const consistency = Math.max(0.3, 1 - totalswitches / 50);
+    const depth = maxtime / totaltime;
+    const switchPenalty = Math.min(1, totalswitches / 10);
+    const stability = 1 - switchPenalty * 0.5;
+
+    const timeFactor = Math.min(1, totaltime / 30000); // 30 sec ramp
+
+    focusScore = depth * consistency * stability * timeFactor * 100;
   }
   return {
     totaltime,
@@ -559,29 +569,6 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
     timer = setTimeout(cleanupAndLimit, 1500);
   });
 });
-chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-  if (tabs.length === 0) return;
-
-  const tab = tabs[0];
-
-  currentTabId = tab.id;
-  tabStartTime = Date.now();
-
-  tabData[currentTabId] = {
-    timeSpent: 0,
-    switchCount: 0,
-    title: tab.title || "",
-    url: tab.url || "",
-    category: classifyTab(tab.url || "", tab.title || ""),
-    lastActive: Date.now(),
-    sessionId: SESSION_ID,
-  };
-
-  saveData();
-  updateIntentDebounced();
-
-  console.log("Initialized first tab tracking ✅");
-});
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === "complete") {
@@ -594,3 +581,52 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   }
 });
 setInterval(cleanupAndLimit, 60000);
+
+setInterval(() => {
+  try {
+    const now = Date.now();
+    const metrics = calculateFocusMetrics(tabData);
+    const intent = detectIntent(tabData);
+
+    chrome.runtime.sendMessage(
+      {
+        type: "LIVE_UPDATE",
+        payload: {
+          tabData,
+          intent,
+          focusMetrics: metrics,
+          SESSION_START,
+          now: now,
+          activeTabId: currentTabId,
+        },
+      },
+      () => {
+        if (chrome.runtime.lastError) {
+        }
+      },
+    );
+  } catch (err) {
+    console.log("Live update error:", err);
+    chrome.runtime.sendMessage(
+      {
+        type: "LIVE_UPDATE",
+        payload: {
+          tabData: {},
+          intent: "Error",
+          focusMetrics: {
+            totaltime: 0,
+            focusScore: 0,
+            distractionScore: 0,
+          },
+          SESSION_START,
+          now: Date.now(),
+        },
+      },
+      () => {
+        if (chrome.runtime.lastError) {
+          console.log("Message send error:", chrome.runtime.lastError);
+        }
+      },
+    );
+  }
+}, 1000);

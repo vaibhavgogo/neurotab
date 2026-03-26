@@ -11,6 +11,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (data.sessionId !== SESSION_ID) continue;
 
       totaltime += data.timeSpent;
+
       totalSwitches += data.switchCount;
       tabCount++;
 
@@ -19,13 +20,13 @@ document.addEventListener("DOMContentLoaded", () => {
       }
     }
 
-    let focusScore;
-    let distractionIndex;
+    let focusScore = 0;
+    let distractionIndex = 0;
     if (totaltime === 0 && tabCount === 1) {
-      focusScore = 100;
+      focusScore = 0;
       distractionIndex = 0;
     } else {
-      focusScore = totaltime > 0 ? (maxTime / totaltime) * 100 : 0;
+      focusScore = (maxTime / totaltime) * 100;
       distractionIndex = tabCount > 0 ? totalSwitches / tabCount : 0;
     }
     return {
@@ -172,22 +173,42 @@ document.addEventListener("DOMContentLoaded", () => {
       saveData();
     });
   });
-  setInterval(() => {
-    chrome.storage.local.get(["focusMetrics", "tabData"], (res) => {
-      if (!res.focusMetrics) return;
 
-      const { totaltime, focusScore, distractionScore } = res.focusMetrics;
-      const focusEl = document.getElementById("focusScore");
-      if (focusEl) {
-        focusEl.textContent = Number(focusScore).toFixed(1) + "%";
+  function updateUIFromLive(result) {
+    const metrics = result.focusMetrics;
+    const intent = result.intent;
+    const tabData = result.tabData;
+    const now = result.now;
+
+    if (!metrics) return;
+
+    let liveTotal = metrics.totaltime;
+
+    for (let id in tabData) {
+      const tab = tabData[id];
+
+      if (!tab.lastActive) continue;
+
+      const delta = now - tab.lastActive;
+      if (delta < 5000) {
+        liveTotal += delta;
       }
-      const timeEl = document.getElementById("time");
-      if (timeEl) {
-        timeEl.textContent = Number(totaltime / 60000).toFixed(1) + " min";
-      }
-      renderChart(res.tabData);
-    });
-  }, 1000);
+    }
+
+    document.getElementById("time").textContent = formatTime(liveTotal);
+
+    document.getElementById("focus").innerText = metrics.focusScore;
+    document.getElementById("distraction").innerText =
+      metrics.distractionScore || metrics.distractionIndex;
+
+    updateFocusBar(parseFloat(metrics.focusScore));
+
+    if (intent && intent !== lastIntent) {
+      document.getElementById("intent").innerText = intent;
+      applyIntentColor(intent);
+      lastIntent = intent;
+    }
+  }
   function renderChart(tabData) {
     const container = document.getElementById("chart");
 
@@ -370,7 +391,6 @@ document.addEventListener("DOMContentLoaded", () => {
             focusEl.style.color = "white";
           };
 
-          // click action
           focusEl.onclick = () => {
             if (focusTabId) {
               chrome.tabs.update(parseInt(focusTabId), { active: true });
@@ -379,21 +399,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
 
         const metrics = calculateFocusMetrics(tabData, SESSION_ID);
+
         const groups = groupByCategory(tabData, SESSION_ID);
         const score = parseFloat(metrics.focusScore);
-        const bar = document.getElementById("focusBar");
-
-        if (bar) {
-          bar.style.width = score + "%";
-
-          if (score > 70) {
-            bar.style.background = "#22c55e";
-          } else if (score > 40) {
-            bar.style.background = "#f59e0b";
-          } else {
-            bar.style.background = "#ef4444";
-          }
-        }
+        updateFocusBar(score);
         let summary = "";
 
         if (metrics.focusScore > 70) {
@@ -434,6 +443,52 @@ document.addEventListener("DOMContentLoaded", () => {
     );
     console.log("UI Loaded");
   }
+
+  let currentWidth = 0;
+  let targetWidth = 0;
+  let isAnimating = false;
+
+  function updateFocusBar(score) {
+    const bar = document.getElementById("focusBar");
+    if (!bar) return;
+
+    let newScore = parseFloat(score) || 0;
+
+    if (newScore > 70) bar.style.background = "#4ade80";
+    else if (newScore > 40) bar.style.background = "#facc15";
+    else bar.style.background = "#ef4444";
+
+    if (newScore < currentWidth) {
+      currentWidth = newScore;
+      targetWidth = newScore;
+      // bar.style.width = newScore + "%";
+      return;
+    }
+    targetWidth = newScore;
+    if (!isAnimating) {
+      isAnimating = true;
+      animateBar(bar);
+    }
+  }
+
+  function animateBar(bar) {
+    const diff = targetWidth - currentWidth;
+
+    // smooth interpolation
+    currentWidth += diff * 0.12;
+
+    if (Math.abs(diff) < 0.1) {
+      currentWidth = targetWidth;
+    }
+
+    bar.style.width = currentWidth + "%";
+
+    if (currentWidth !== targetWidth) {
+      requestAnimationFrame(() => animateBar(bar));
+    } else {
+      isAnimating = false;
+    }
+  }
   function formatTime(ms) {
     const totalSeconds = Math.floor(ms / 1000);
     const mins = Math.floor(totalSeconds / 60);
@@ -457,6 +512,12 @@ document.addEventListener("DOMContentLoaded", () => {
       if (changes.tabData || changes.intent) {
         loadUI();
       }
+    }
+  });
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "LIVE_UPDATE") {
+      updateUIFromLive(msg.payload);
     }
   });
 });
