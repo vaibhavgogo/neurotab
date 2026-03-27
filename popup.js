@@ -1,40 +1,4 @@
 document.addEventListener("DOMContentLoaded", () => {
-  function calculateFocusMetrics(tabData, SESSION_ID) {
-    let totaltime = 0;
-    let maxTime = 0;
-    let totalSwitches = 0;
-    let tabCount = 0;
-
-    for (let tabId in tabData) {
-      const data = tabData[tabId];
-
-      if (data.sessionId !== SESSION_ID) continue;
-
-      totaltime += data.timeSpent;
-
-      totalSwitches += data.switchCount;
-      tabCount++;
-
-      if (data.timeSpent > maxTime) {
-        maxTime = data.timeSpent;
-      }
-    }
-
-    let focusScore = 0;
-    let distractionIndex = 0;
-    if (totaltime === 0 && tabCount === 1) {
-      focusScore = 0;
-      distractionIndex = 0;
-    } else {
-      focusScore = (maxTime / totaltime) * 100;
-      distractionIndex = tabCount > 0 ? totalSwitches / tabCount : 0;
-    }
-    return {
-      totaltime,
-      focusScore: focusScore.toFixed(2),
-      distractionIndex: distractionIndex.toFixed(2),
-    };
-  }
   const intentEl = document.getElementById("intent");
 
   function generateSummary(intent, focusScore, distraction) {
@@ -147,32 +111,6 @@ document.addEventListener("DOMContentLoaded", () => {
       },
     );
   });
-  chrome.runtime.onInstalled.addListener(() => {
-    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-      if (!tabs || tabs.length === 0) return;
-
-      const tab = tabs[0];
-      const tabId = tab.id;
-
-      currentTabId = tabId;
-      tabStartTime = Date.now();
-
-      if (!tabData[tabId]) {
-        tabData[tabId] = {
-          timeSpent: 0,
-          switchCount: 0,
-        };
-      }
-
-      tabData[tabId].title = tab.title || "";
-      tabData[tabId].url = tab.url || "";
-      tabData[tabId].category = classifyTab(tab.url || "", tab.title || "");
-      tabData[tabId].lastActive = Date.now();
-      tabData[tabId].sessionId = SESSION_ID;
-
-      saveData();
-    });
-  });
 
   function updateUIFromLive(result) {
     const metrics = result.focusMetrics;
@@ -201,7 +139,7 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("distraction").innerText =
       metrics.distractionScore || metrics.distractionIndex;
 
-    updateFocusBar(parseFloat(metrics.focusScore));
+    updateFocusBar(parseFloat(metrics.focusScore), true);
 
     if (intent && intent !== lastIntent) {
       document.getElementById("intent").innerText = intent;
@@ -332,7 +270,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
   let lastIntent = "";
   let lastFocus = "";
+  let uiFocusScore = 0;
+  let lastRealScore = 0;
 
+  let ghostTarget = 0;
+  let isGhostAnimating = false;
   function loadUI() {
     chrome.storage.local.get(
       ["tabData", "intent", "SESSION_START"],
@@ -397,48 +339,50 @@ document.addEventListener("DOMContentLoaded", () => {
             }
           };
         }
-
-        const metrics = calculateFocusMetrics(tabData, SESSION_ID);
-
-        const groups = groupByCategory(tabData, SESSION_ID);
-        const score = parseFloat(metrics.focusScore);
-        updateFocusBar(score);
-        let summary = "";
-
-        if (metrics.focusScore > 70) {
-          summary = " Deep focus session. Keep it up!";
-        } else if (metrics.focusScore > 40) {
-          summary = " Decent focus, but can improve.";
-        } else {
-          summary = " High distraction detected.";
-        }
-        document.getElementById("distraction").innerText =
-          metrics.distractionIndex;
-        document.getElementById("summary").innerText =
-          metrics.totaltime > 0
-            ? `${summary} (${Math.floor(metrics.totaltime / 60000)} mins)`
-            : "Start browsing to see insights ";
-
-        document.getElementById("focus").innerText = metrics.focusScore;
-
         const topTabs = getTopTabs(tabData, SESSION_ID);
 
-        let topHtml = " ";
-
+        let topHtml = "";
         topTabs.forEach(([id, tab]) => {
-          topHtml += ` <span data-id="${id}" class="topTab">${tab.title}</span><br>`;
+          topHtml += `<span data-id="${id}" class="topTab">${tab.title}</span><br>`;
         });
-        document.getElementById("time").textContent = formatTime(
-          metrics.totaltime,
-        );
-        document.getElementById("topTabs").innerHTML = topHtml;
-        document.querySelectorAll(".topTab").forEach((el) => {
-          el.onclick = () => {
-            chrome.tabs.update(parseInt(el.dataset.id), { active: true });
-          };
+        chrome.storage.local.get(["focusMetrics"], (res) => {
+          const metrics = res.focusMetrics;
+
+          if (!metrics) return;
+
+          const score = parseFloat(metrics.focusScore);
+
+          let summary = "";
+
+          if (score > 70) {
+            summary = " Deep focus session. Keep it up!";
+          } else if (score > 40) {
+            summary = " Decent focus, but can improve.";
+          } else {
+            summary = " High distraction detected.";
+          }
+
+          document.getElementById("focus").innerText = metrics.focusScore;
+          document.getElementById("distraction").innerText =
+            metrics.distractionScore || metrics.distractionIndex;
+
+          document.getElementById("time").textContent = formatTime(
+            metrics.totaltime,
+          );
+
+          document.getElementById("summary").innerText =
+            metrics.totaltime > 0
+              ? `${summary} (${Math.floor(metrics.totaltime / 60000)} mins)`
+              : "Start browsing to see insights ";
+          document.getElementById("topTabs").innerHTML = topHtml;
+          document.querySelectorAll(".topTab").forEach((el) => {
+            el.onclick = () => {
+              chrome.tabs.update(parseInt(el.dataset.id), { active: true });
+            };
+          });
+          renderCategories(tabData, SESSION_ID);
+          renderChart(tabData);
         });
-        renderCategories(tabData, SESSION_ID);
-        renderChart(tabData);
       },
     );
     console.log("UI Loaded");
@@ -447,28 +391,42 @@ document.addEventListener("DOMContentLoaded", () => {
   let currentWidth = 0;
   let targetWidth = 0;
   let isAnimating = false;
+  let dropFloor = 0;
 
-  function updateFocusBar(score) {
+  function updateFocusBar(score, isSwitch = false) {
     const bar = document.getElementById("focusBar");
     if (!bar) return;
 
     let newScore = parseFloat(score) || 0;
 
+    // 🎨 Color
     if (newScore > 70) bar.style.background = "#4ade80";
     else if (newScore > 40) bar.style.background = "#facc15";
     else bar.style.background = "#ef4444";
 
-    if (newScore < currentWidth) {
+    // 🔥 Instant drop
+    if (isSwitch && newScore < currentWidth) {
       currentWidth = newScore;
       targetWidth = newScore;
-      // bar.style.width = newScore + "%";
+      dropFloor = newScore; // ✅ lock
+
+      bar.style.width = newScore + "%";
       return;
     }
+
+    newScore = Math.max(newScore, dropFloor);
+
     targetWidth = newScore;
+
     if (!isAnimating) {
       isAnimating = true;
       animateBar(bar);
     }
+
+    clearTimeout(window._dropReset);
+    window._dropReset = setTimeout(() => {
+      dropFloor = 0;
+    }, 3000);
   }
 
   function animateBar(bar) {

@@ -196,8 +196,10 @@ function detectIntent(tabData) {
   let categoryTime = {};
   let totalTime = 0;
   let totalSwitches = 0;
+
   const now = Date.now();
   const TIME_WINDOW = 5 * 60 * 1000;
+
   for (let tabId in tabData) {
     const tab = tabData[tabId];
 
@@ -208,11 +210,26 @@ function detectIntent(tabData) {
     const category = tab.category || "Other";
     let time = tab.timeSpent || 0;
 
+    // 🔥 ACTIVE TAB LOGIC
     if (parseInt(tabId) === currentTabId && tabStartTime) {
-      time += now - tabStartTime;
+      const GRACE_PERIOD = 3000;
+      const activeTime = now - tabStartTime;
+
+      time +=
+        activeTime + (GRACE_PERIOD - Math.min(activeTime, GRACE_PERIOD)) * 0.5;
+    } else {
+      // 🧠 SMART DECAY
+      const inactivity = now - tab.lastActive;
+      const DECAY_RATE = 0.0005;
+
+      time *= Math.exp(-DECAY_RATE * inactivity);
     }
+
     totalTime += time;
-    totalSwitches += tab.switchCount || 0;
+
+    if (now - tab.lastActive <= TIME_WINDOW) {
+      totalSwitches += tab.switchCount || 0;
+    }
 
     if (!categoryTime[category]) {
       categoryTime[category] = 0;
@@ -220,6 +237,7 @@ function detectIntent(tabData) {
 
     categoryTime[category] += time;
   }
+
   let dominantCategory = "Other";
   let maxTime = 0;
 
@@ -229,9 +247,12 @@ function detectIntent(tabData) {
       dominantCategory = cat;
     }
   }
+
   let focusRatio = totalTime > 0 ? maxTime / totalTime : 0;
+
   const CONSISTENCY_BONUS = totalSwitches < 8 ? 1.1 : 1;
   focusRatio *= CONSISTENCY_BONUS;
+
   if (focusRatio > 0.7 && totalSwitches < 10 && totalTime > 5000) {
     return dominantCategory + " Mode";
   }
@@ -375,8 +396,16 @@ function calculateFocusMetrics(tabData) {
     if (data.sessionId !== SESSION_ID) continue;
     let time = data.timeSpent || 0;
 
+    const GRACE_PERIOD = 3000;
+    const MOMENTUM_FACTOR = 0.3;
+
     if (parseInt(tabId) === currentTabId && tabStartTime) {
-      time += now - tabStartTime;
+      const activeTime = now - tabStartTime;
+
+      time += Math.max(activeTime, GRACE_PERIOD);
+    } else {
+      // 🧠 Keep some memory of previous tabs
+      time *= 1 - MOMENTUM_FACTOR;
     }
 
     totaltime += time;
@@ -389,19 +418,10 @@ function calculateFocusMetrics(tabData) {
   }
   let focusScore = 0;
 
-  if (totaltime > 0) {
-    const consistency = Math.max(0.3, 1 - totalswitches / 50);
-    const depth = maxtime / totaltime;
-    const switchPenalty = Math.min(1, totalswitches / 10);
-    const stability = 1 - switchPenalty * 0.5;
-
-    focusScore = depth * consistency * stability * 100;
-  }
   let distractionScore = 0;
   if (tabcount > 0 && totalswitches > 0) {
     distractionScore = (totalswitches / tabcount) * 100;
   }
-  console.log(totaltime, focusScore, distractionScore);
 
   if (totaltime > 0) {
     const consistency = Math.max(0.3, 1 - totalswitches / 50);
@@ -409,10 +429,11 @@ function calculateFocusMetrics(tabData) {
     const switchPenalty = Math.min(1, totalswitches / 10);
     const stability = 1 - switchPenalty * 0.5;
 
-    const timeFactor = Math.min(1, totaltime / 30000); // 30 sec ramp
+    const timeFactor = Math.min(1, totaltime / 30000);
 
     focusScore = depth * consistency * stability * timeFactor * 100;
   }
+  console.log(totaltime, focusScore, distractionScore);
   return {
     totaltime,
     focusScore: parseFloat(focusScore.toFixed(2)),
@@ -629,4 +650,4 @@ setInterval(() => {
       },
     );
   }
-}, 1000);
+}, 2000);
