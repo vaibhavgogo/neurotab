@@ -384,6 +384,9 @@ function saveData() {
   chrome.storage.local.set({ tabData: tabData });
   chrome.storage.local.set({ focusMetrics: calculateFocusMetrics(tabData) });
 }
+let lastScore = 0;
+let lastUpdateTime = Date.now();
+let justSwitched = false;
 
 function calculateFocusMetrics(tabData) {
   const now = Date.now();
@@ -391,49 +394,57 @@ function calculateFocusMetrics(tabData) {
     maxtime = 0,
     totalswitches = 0,
     tabcount = 0;
+
   for (const tabId in tabData) {
     const data = tabData[tabId];
     if (data.sessionId !== SESSION_ID) continue;
+
     let time = data.timeSpent || 0;
 
-    const GRACE_PERIOD = 3000;
-    const MOMENTUM_FACTOR = 0.3;
-
     if (parseInt(tabId) === currentTabId && tabStartTime) {
-      const activeTime = now - tabStartTime;
-
-      time += Math.max(activeTime, GRACE_PERIOD);
-    } else {
-      // 🧠 Keep some memory of previous tabs
-      time *= 1 - MOMENTUM_FACTOR;
+      time += now - tabStartTime;
     }
 
     totaltime += time;
     totalswitches += data.switchCount || 0;
     tabcount++;
 
-    if (time > maxtime) {
-      maxtime = time;
-    }
+    if (time > maxtime) maxtime = time;
   }
-  let focusScore = 0;
 
+  let focusScore = 0;
   let distractionScore = 0;
-  if (tabcount > 0 && totalswitches > 0) {
-    distractionScore = (totalswitches / tabcount) * 100;
+
+  // ✅ distraction
+  if (tabcount > 0) {
+    const minutes = totaltime / 60000 || 1;
+    const switchRate = totalswitches / minutes;
+
+    distractionScore = Math.min(100, switchRate * 12);
   }
 
   if (totaltime > 0) {
-    const consistency = Math.max(0.3, 1 - totalswitches / 50);
-    const depth = maxtime / totaltime;
-    const switchPenalty = Math.min(1, totalswitches / 10);
-    const stability = 1 - switchPenalty * 0.5;
+    const depth = maxtime / totaltime; // how focused on 1 tab
+    const consistency = Math.exp(-totalswitches / 30);
+    const timeFactor = Math.min(1, totaltime / 20000);
 
-    const timeFactor = Math.min(1, totaltime / 30000);
-
-    focusScore = depth * consistency * stability * timeFactor * 100;
+    // 🎯 REAL score (no fake growth)
+    focusScore = depth * consistency * timeFactor * 100;
   }
+
+  let finalScore = focusScore;
+
+  // 🔥 SWITCH = LOCKED SNAPSHOT
+  finalScore = lastScore + (focusScore - lastScore) * 0.12;
+
+  // clamp
+  finalScore = Math.min(100, Math.max(0, finalScore));
+
+  lastScore = finalScore;
+  focusScore = finalScore;
+
   console.log(totaltime, focusScore, distractionScore);
+
   return {
     totaltime,
     focusScore: parseFloat(focusScore.toFixed(2)),
@@ -475,6 +486,8 @@ function predictIntent() {
 
   return best;
 }
+let rawFocusScore = 0;
+
 function updateIntentDebounced() {
   clearTimeout(intentTimer);
 
@@ -514,10 +527,11 @@ function updateIntentDebounced() {
     }
   }, 500);
 }
+
 chrome.tabs.onActivated.addListener((activeInfo) => {
   const newTabId = activeInfo.tabId;
   if (!newTabId) return;
-
+  lastScore = newTabId.focusScore || 0;
   const now = Date.now();
 
   // Save previous tab time
@@ -607,6 +621,18 @@ setInterval(() => {
   try {
     const now = Date.now();
     const metrics = calculateFocusMetrics(tabData);
+
+    if (!globalThis._lastScore) globalThis._lastScore = metrics.focusScore;
+
+    // 🔥 detect real drop
+    if (metrics.focusScore < globalThis._lastScore - 3) {
+      chrome.runtime.sendMessage({
+        type: "FOCUS_DROP",
+        score: metrics.focusScore,
+      });
+    }
+
+    globalThis._lastScore = metrics.focusScore;
     const intent = detectIntent(tabData);
 
     chrome.runtime.sendMessage(
@@ -650,4 +676,4 @@ setInterval(() => {
       },
     );
   }
-}, 2000);
+}, 800);

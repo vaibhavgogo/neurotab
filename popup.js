@@ -1,6 +1,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   const intentEl = document.getElementById("intent");
-
+  let isDropping = false;
+  let dropLockTime = 0;
   function generateSummary(intent, focusScore, distraction) {
     if (intent.includes("Distracted")) {
       return " You're switching too often. Try focusing on one task.";
@@ -136,10 +137,11 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("time").textContent = formatTime(liveTotal);
 
     document.getElementById("focus").innerText = metrics.focusScore;
-    document.getElementById("distraction").innerText =
-      metrics.distractionScore || metrics.distractionIndex;
+    const distraction =
+      metrics.distractionScore ?? metrics.distractionIndex ?? 0;
 
-    updateFocusBar(parseFloat(metrics.focusScore), true);
+    document.getElementById("distraction").innerText = distraction;
+    updateFocusBar(parseFloat(metrics.focusScore), false);
 
     if (intent && intent !== lastIntent) {
       document.getElementById("intent").innerText = intent;
@@ -363,8 +365,10 @@ document.addEventListener("DOMContentLoaded", () => {
           }
 
           document.getElementById("focus").innerText = metrics.focusScore;
-          document.getElementById("distraction").innerText =
-            metrics.distractionScore || metrics.distractionIndex;
+          const distraction =
+            metrics.distractionScore ?? metrics.distractionIndex ?? 0;
+
+          document.getElementById("distraction").innerText = distraction;
 
           document.getElementById("time").textContent = formatTime(
             metrics.totaltime,
@@ -397,36 +401,44 @@ document.addEventListener("DOMContentLoaded", () => {
     const bar = document.getElementById("focusBar");
     if (!bar) return;
 
-    let newScore = parseFloat(score) || 0;
+    let newScore = Math.max(0, Math.min(100, parseFloat(score) || 0));
 
-    // 🎨 Color
+    // 🎨 color
     if (newScore > 70) bar.style.background = "#4ade80";
     else if (newScore > 40) bar.style.background = "#facc15";
     else bar.style.background = "#ef4444";
 
-    // 🔥 Instant drop
-    if (isSwitch && newScore < currentWidth) {
+    // 🔥 SWITCH = INSTANT SNAP (NO ANIMATION)
+    if (isSwitch) {
+      isDropping = true;
+      dropLockTime = Date.now();
+
       currentWidth = newScore;
       targetWidth = newScore;
-      dropFloor = newScore; // ✅ lock
+      lastRealScore = newScore;
 
+      // 🚨 kill animation completely
+      bar.style.transition = "none";
       bar.style.width = newScore + "%";
+
+      // force reflow (important to prevent reverse flicker)
+      bar.offsetHeight;
+
       return;
     }
 
-    newScore = Math.max(newScore, dropFloor);
-
-    targetWidth = newScore;
-
-    if (!isAnimating) {
-      isAnimating = true;
-      animateBar(bar);
+    // 🚫 block live updates briefly after switch
+    if (isDropping && Date.now() - dropLockTime < 700) {
+      return;
     }
 
-    clearTimeout(window._dropReset);
-    window._dropReset = setTimeout(() => {
-      dropFloor = 0;
-    }, 3000);
+    isDropping = false;
+
+    // 📈 NORMAL MODE = SMOOTH ONLY HERE
+    targetWidth = newScore;
+
+    bar.style.transition = "width 0.3s ease";
+    bar.style.width = newScore + "%";
   }
 
   function animateBar(bar) {
@@ -474,7 +486,20 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.type === "FOCUS_DROP") {
+      isDropping = true;
+      dropLockTime = Date.now();
+
+      updateFocusBar(msg.score, true); // instant drop
+    }
+
     if (msg.type === "LIVE_UPDATE") {
+      // 🚫 block updates for 1 second after drop
+      if (isDropping && Date.now() - dropLockTime < 1000) {
+        return;
+      }
+
+      isDropping = false;
       updateUIFromLive(msg.payload);
     }
   });
