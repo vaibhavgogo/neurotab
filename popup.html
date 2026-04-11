@@ -117,6 +117,9 @@
           opacity: 1;
         }
       }
+      #intent {
+        transition: all 0.3s ease;
+      }
       .box:hover {
         transform: translateY(-3px) scale(1.01);
       }
@@ -126,6 +129,7 @@
           width 0.5s ease,
           background 0.5s ease;
       }
+
       #focusTab {
         font-weight: bold;
         color: #60a5fa;
@@ -204,10 +208,7 @@
       Categories:
       <div id="categories"></div>
     </div>
-    <div class="box">
-      Activity Chart:
-      <div id="chart" height="100"></div>
-    </div>
+
     <div id="liveStatus">
       <div id="liveDot"></div>
       Live Tracking

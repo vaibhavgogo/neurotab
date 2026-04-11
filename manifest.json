@@ -3,18 +3,36 @@
   "name": "NeuroTab",
   "version": "1.0",
   "description": "Intent-aware cognitive tab workspace engine",
+
   "permissions": [
     "tabs",
     "storage",
     "tabGroups",
-    "history","notifications"
-    
+    "history",
+    "notifications",
+    "alarms"
   ],
+
+  "host_permissions": ["<all_urls>"],
+
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
   },
- "action": {
-  "default_popup": "popup.html",
-  "default_title": "NeuroTab"
-}
+
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "NeuroTab"
+  },
+
+ 
+
+  "commands": {
+    "toggle-focus": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+F"
+      },
+      "description": "Toggle Focus Mode"
+    }
+  }
 }
