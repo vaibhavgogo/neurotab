@@ -109,9 +109,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (!isSwitch && Math.abs(newScore - lastRealScore) < 0.5) return;
 
     if (isSwitch) {
-      // FIX: detach element, update width, reattach — guarantees no animated
-      // interpolation from old position. Simply setting transition:none is not
-      // enough because the browser can still interpolate between reflows.
       const parent = bar.parentNode;
       const next = bar.nextSibling;
       parent.removeChild(bar);
@@ -125,16 +122,13 @@ document.addEventListener("DOMContentLoaded", () => {
           bar.style.transition = "width 0.3s ease";
         });
       });
-    } else if (newScore < lastRealScore) {
-      bar.style.transition = "none";
-      void bar.offsetWidth;
-      bar.style.width = newScore + "%";
-      applyBarColor(bar, newScore);
-    } else {
-      bar.style.transition = "width 0.3s ease";
-      bar.style.width = newScore + "%";
-      applyBarColor(bar, newScore);
+      lastRealScore = newScore;
+      return;
     }
+    if (newScore <= lastRealScore) return;
+    bar.style.transition = "width 0.3s ease";
+    bar.style.width = newScore + "%";
+    applyBarColor(bar, newScore);
 
     lastRealScore = newScore;
   }

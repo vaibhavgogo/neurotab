@@ -1,9 +1,11 @@
 console.log("NeuroTab background running 🚀");
-
+let switchConsumed = false;
 let currentTabId = null;
 let dropLockUntil = 0;
+let lastTotalSwitches = 0;
 let tabStartTime = null;
-let switchFreezeUntil = 0;
+let lastWarningTime = 0;
+
 let lastSwitchTime = 0;
 let distractionTimer = null;
 let timer = null;
@@ -49,21 +51,26 @@ chrome.runtime.onStartup.addListener(() => {
   Object.keys(tabData).forEach((k) => delete tabData[k]);
   lastScore = 0;
   lastSwitchTime = 0;
+  lastTotalSwitches = 0;
+
+  lastWarningTime = 0;
   lastDistractionScore = 0;
   lastSwitchTimes = [];
   focusHistory = [];
   intentHistory = [];
   intentStability = {};
+
   cachedIntent = "Mixed Mode";
   groupedTabs.clear();
   realFocusTabId = null;
   lastIntent = "";
   lastGroupedIntent = "";
   _lastScore = undefined;
-  categoryTime = {};
-  totalTime = 0;
-  totalSwitches = 0;
+
+  switchConsumed = false;
+
   lastNotificationTime = 0;
+
   console.log("Browser startup detected, session reset");
 
   console.log("New session started — previous data cleared");
@@ -133,9 +140,20 @@ function classifyTab(url, title) {
 }
 
 chrome.storage.local.get(["tabData", "SESSION_START"], (res) => {
-  if (res.tabData) Object.assign(tabData, res.tabData);
   SESSION_ID = res.SESSION_START || Date.now();
   chrome.storage.local.set({ SESSION_START: SESSION_ID });
+  if (res.tabData) {
+    for (const id in res.tabData) {
+      if (res.tabData[id]?.sessionId === SESSION_ID) {
+        tabData[id] = res.tabData[id];
+      }
+    }
+  }
+  lastScore = 0;
+  lastDistractionScore = 0;
+  lastSwitchTimes = [];
+  focusHistory = [];
+  tabStartTime = Date.now();
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
     if (tabs.length === 0) return;
     const tab = tabs[0];
@@ -292,7 +310,6 @@ function detectIntent(tabData) {
   return "Mixed Mode";
 }
 
-let lastWarningTime = 0;
 function showWarning(msg) {
   const now = Date.now();
   if (now - lastWarningTime < 10000) return;
@@ -430,7 +447,7 @@ function calculateFocusMetrics(tabData) {
     let baseTime = data.timeSpent || 0;
     let liveTime = 0;
     if (parseInt(tabId) === currentTabId && tabStartTime) {
-      liveTime = now - tabStartTime;
+      liveTime = tabStartTime >= SESSION_ID ? now - tabStartTime : 0;
     }
     const time = baseTime + liveTime;
 
@@ -439,61 +456,50 @@ function calculateFocusMetrics(tabData) {
     if (time > maxtime) maxtime = time;
   }
 
-  if (now < switchFreezeUntil) {
-    return {
-      totaltime,
-      focusScore: lastScore,
-      distractionScore: lastDistractionScore,
-      flowState: false,
-      trend: predictFocusTrend(lastScore),
-    };
-  }
+  // ── Switches since last tick ──────────────────────────────────────────────
+  const switchesSinceLastTick = totalswitches > lastTotalSwitches;
+  lastTotalSwitches = totalswitches;
 
-  let distractionScore = 0;
-  if (totaltime > 0) {
-    const minutes = Math.max(0.1, totaltime / 60000);
-    const switchRate = totalswitches / minutes;
-    const recentSwitchBoost = Math.min(10, totalswitches);
+  // ── Distraction score (event-driven) ─────────────────────────────────────
+  let distractionScore = lastDistractionScore;
+  if (switchesSinceLastTick) {
     const recentSwitches = lastSwitchTimes.filter(
       (t) => now - t < 60000,
     ).length;
-    const burstPenalty = recentSwitches > 5 ? 15 : 0;
-    distractionScore = Math.min(
-      100,
-      switchRate * 30 + recentSwitchBoost + burstPenalty,
-    );
-  }
-
-  let rawScore = 0;
-  if (totaltime > 0) {
-    const depth = maxtime / totaltime;
-    const consistency = Math.exp(-totalswitches / 30);
-    const timeFactor = Math.min(1, totaltime / 20000);
-    rawScore = depth * consistency * timeFactor * 100;
-  }
-  const SWITCH_WINDOW = 2500; // ms after a switch to apply penalty
-  const recentSwitch = Date.now() - lastSwitchTime < SWITCH_WINDOW;
-  let finalScore;
-  if (recentSwitch) {
-    finalScore = lastScore * 0.75;
+    const burstBonus = recentSwitches > 5 ? 20 : 0;
+    distractionScore = Math.min(100, lastDistractionScore + 10 + burstBonus);
   } else {
+    distractionScore = lastDistractionScore * 0.98;
+    if (distractionScore < 0.5) distractionScore = 0;
+  }
+  lastDistractionScore = parseFloat(distractionScore.toFixed(2));
+
+  // ── Focus score (event-driven) ────────────────────────────────────────────
+  const justSwitched = !switchConsumed && now - lastSwitchTime < 1050;
+  let finalScore;
+
+  if (justSwitched) {
+    switchConsumed = true;
+    finalScore = lastScore * 0.75;
+  } else if (switchesSinceLastTick) {
     const SMOOTHING = 0.2;
-    let smoothed = lastScore * (1 - SMOOTHING) + rawScore * SMOOTHING;
-    if (smoothed > lastScore) {
-      smoothed = lastScore + (smoothed - lastScore) * 0.15;
-    }
-    finalScore = smoothed;
+    const switchPenalty = Math.max(0, lastScore - totalswitches * 2);
+    finalScore = lastScore * (1 - SMOOTHING) + switchPenalty * SMOOTHING;
+  } else {
+    const focusRatio = totaltime > 0 ? maxtime / totaltime : 0;
+    const riseRate = 0.05 + focusRatio * 3.5;
+    finalScore = Math.min(100, lastScore + riseRate);
   }
   lastScore = finalScore;
 
+  // ── Flow state ────────────────────────────────────────────────────────────
   const flowState = finalScore > 75 && totalswitches < 5 && totaltime > 60000;
-  lastDistractionScore = parseFloat(distractionScore.toFixed(2));
 
   console.log(
     "Focus:",
     finalScore,
-    "Raw:",
-    rawScore,
+    "Distraction:",
+    lastDistractionScore,
     "Switches:",
     totalswitches,
   );
@@ -504,7 +510,7 @@ function calculateFocusMetrics(tabData) {
     distractionScore: lastDistractionScore,
     flowState,
     trend: predictFocusTrend(finalScore),
-    recentSwitch,
+    recentSwitch: justSwitched,
   };
 }
 
@@ -578,10 +584,10 @@ function updateIntentDebounced() {
     const canNotify = shouldNotify(intent);
 
     if (predicted === "Distracted Mode ⚠️" && canNotify) {
-      showNotification("⚠️ You are likely to get distracted!");
+      showNotification(" You are likely to get distracted!");
     }
     if ((intent.includes("Study") || intent.includes("Coding")) && canNotify) {
-      showNotification("🔥 You are in focus mode!");
+      showNotification(" You are in focus mode!");
     }
 
     const mainIntent = intent.split(" ")[0];
@@ -615,7 +621,7 @@ chrome.tabs.onActivated.addListener((activeInfo) => {
   const newTabId = activeInfo.tabId;
   if (!newTabId) return;
 
-  switchFreezeUntil = Date.now() + 1200;
+  switchConsumed = false;
   lastSwitchTime = Date.now();
 
   const now = Date.now();
