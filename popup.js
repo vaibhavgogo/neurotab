@@ -1,12 +1,22 @@
 document.addEventListener("DOMContentLoaded", () => {
-  let lastActiveTabId = null;
+  const DOM = {
+    focus: document.getElementById("focus"),
+    distraction: document.getElementById("distraction"),
+    time: document.getElementById("time"),
+    focusBadge: document.getElementById("focusBadge"),
+    summary: document.getElementById("summary"),
+    intent: document.getElementById("intent"),
+    focusTab: document.getElementById("focusTab"),
+    focusBar: document.getElementById("focusBar"),
+    categories: document.getElementById("categories"),
+    chart: document.getElementById("chart"),
+    topTabs: document.getElementById("topTabs"),
+    toggleFocus: document.getElementById("toggleFocus"),
+    resetSession: document.getElementById("resetSession"),
+  };
   let lastIntent = "";
   let lastRealScore = 0;
   let intentCooldown = 0;
-
-  const intentEl = document.getElementById("intent");
-
-  // ─── Helpers ────────────────────────────────────────────────────────────────
 
   function generateSummary(intent, focusScore, distraction) {
     if (intent.includes("Distracted"))
@@ -20,11 +30,14 @@ document.addEventListener("DOMContentLoaded", () => {
   function getFocusTab(tabData, SESSION_ID) {
     let maxTime = 0;
     let focusTabId = null;
+
     for (let tabId in tabData) {
       const data = tabData[tabId];
       if (data.sessionId !== SESSION_ID) continue;
-      if (data.timeSpent > maxTime) {
-        maxTime = data.timeSpent;
+      let time = data.timeSpent || 0;
+
+      if (time > maxTime) {
+        maxTime = time;
         focusTabId = tabId;
       }
     }
@@ -36,26 +49,26 @@ document.addEventListener("DOMContentLoaded", () => {
     for (let tabId in tabData) {
       const tab = tabData[tabId];
       if (tab.sessionId !== SESSION_ID) continue;
+      if (
+        tab.url.startsWith("chrome://") ||
+        tab.url.startsWith("chrome-extension://")
+      )
+        continue;
       const category = tab.category || "Other";
-      if (!groups[category]) groups[category] = [];
-      groups[category].push(tab);
+      groups[category] = (groups[category] || 0) + 1;
     }
     return groups;
   }
-
+  const CATEGORY_COLORS = {
+    Study: "#3b82f6",
+    Coding: "#22c55e",
+    Entertainment: "#ef4444",
+    Social: "#f59e0b",
+    Productivity: "#a855f7",
+    Other: "#6b7280",
+  };
   function getColor(category) {
-    switch (category) {
-      case "Study":
-        return "#3b82f6";
-      case "Coding":
-        return "#22c55e";
-      case "Entertainment":
-        return "#ef4444";
-      case "Social":
-        return "#f59e0b";
-      default:
-        return "#6b7280";
-    }
+    return CATEGORY_COLORS[category] || CATEGORY_COLORS.Other;
   }
 
   function formatTime(ms) {
@@ -72,8 +85,6 @@ document.addEventListener("DOMContentLoaded", () => {
       .slice(0, 3);
   }
 
-  // FIX: deduplicated toast guard — removes any existing toast before appending
-  // a new one, so rapid button clicks don't stack multiple toasts.
   function showToast(msg) {
     const existing = document.querySelector(".nt-toast");
     if (existing) existing.remove();
@@ -90,7 +101,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function applyIntentColor(intent) {
-    const el = document.getElementById("intent");
+    const el = DOM.intent;
     el.classList.remove("green", "red", "orange");
     if (intent.includes("Study") || intent.includes("Coding")) {
       el.classList.add("green");
@@ -102,12 +113,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function updateFocusBar(score, isSwitch = false) {
-    const bar = document.getElementById("focusBar");
+    const bar = DOM.focusBar;
     if (!bar) return;
     const newScore = Math.max(0, Math.min(100, parseFloat(score) || 0));
-
-    if (!isSwitch && Math.abs(newScore - lastRealScore) < 0.5) return;
-
     if (isSwitch) {
       const parent = bar.parentNode;
       const next = bar.nextSibling;
@@ -138,37 +146,64 @@ document.addEventListener("DOMContentLoaded", () => {
     else bar.style.background = "#ef4444";
   }
 
-  // FIX: renderCategories now uses getColor() for consistent per-category
-  // colours, matching renderChart. Previously it hardcoded "cyan" for all bars.
+  function renderTopTabs(topTabsEl, topTabs) {
+    if (!topTabsEl) return;
+    const topIds = new Set(topTabs.map(([id]) => id));
+
+    topTabsEl.querySelectorAll("[data-id]").forEach((el) => {
+      if (!topIds.has(el.dataset.id)) {
+        el.nextSibling?.remove();
+        el.remove();
+      }
+    });
+
+    // Add or update
+    topTabs.forEach(([id, tab]) => {
+      let span = topTabsEl.querySelector(`[data-id="${id}"]`);
+      if (!span) {
+        span = document.createElement("span");
+        span.dataset.id = id;
+        span.className = "topTab";
+        span.onclick = () => chrome.tabs.update(parseInt(id), { active: true });
+        topTabsEl.appendChild(span);
+        topTabsEl.appendChild(document.createElement("br"));
+      }
+      span.textContent = tab.title.slice(0, 30);
+      span.title = tab.title;
+    });
+  }
   function renderCategories(tabData, SESSION_ID) {
     const groups = groupByCategory(tabData, SESSION_ID);
-    let html = "";
-    const totalTabs =
-      Object.keys(groups).reduce((sum, key) => sum + groups[key].length, 0) ||
-      1;
-
+    const container = DOM.categories;
+    if (!container) return;
+    const totalTabs = Object.values(groups).reduce((sum, n) => sum + n, 0) || 1;
     for (let category in groups) {
-      const count = groups[category].length;
+      const count = groups[category];
       const percent = (count / totalTabs) * 100;
-      html += `
-        <div style="margin:6px 0;">
-          <b>${category}</b>: ${count}
-          <div style="height:6px;background:#333;border-radius:4px;overflow:hidden;">
-            <div style="width:${percent}%;height:100%;background:${getColor(category)};border-radius:4px;transition:width 0.4s ease;"></div>
-          </div>
-        </div>
-      `;
+      let row = container.querySelector(`[data-category="${category}"]`);
+      if (!row) {
+        row = document.createElement("div");
+        row.dataset.category = category;
+        row.style.margin = "6px 0";
+        row.innerHTML = `
+        <b>${category}</b>: <span class="cnt"></span>
+        <div style="height:6px;background:#333;border-radius:4px;overflow:hidden;">
+          <div class="bar" style="height:100%;background:${getColor(category)};border-radius:4px;transition:width 0.4s ease;width:0%"></div>
+        </div>`;
+        container.appendChild(row);
+      }
+      row.querySelector(".cnt").textContent = count;
+      row.querySelector(".bar").style.width = percent + "%";
     }
-    document.getElementById("categories").innerHTML = html;
-  }
 
-  // FIX: renderChart no longer destroys and recreates DOM every second.
-  // On first call it builds the bar elements; on subsequent calls it updates
-  // widths/labels in-place, preventing flicker and unnecessary reflows.
+    container.querySelectorAll("[data-category]").forEach((row) => {
+      if (!groups[row.dataset.category]) row.remove();
+    });
+  }
   const chartState = { built: false, SESSION_ID: null };
 
   function renderChart(tabData, SESSION_ID) {
-    const container = document.getElementById("chart");
+    const container = DOM.chart;
     if (!container) return;
 
     const categoryTime = {};
@@ -191,8 +226,10 @@ document.addEventListener("DOMContentLoaded", () => {
       ([, v]) => (v / total) * 100 > 0.1,
     );
 
-    // Rebuild only when the session changes or the set of categories changes
-    const categoryKey = significantCategories.map(([c]) => c).join(",");
+    const categoryKey = significantCategories
+      .map(([c]) => c)
+      .sort()
+      .join(",");
     const needsRebuild =
       !chartState.built ||
       chartState.SESSION_ID !== SESSION_ID ||
@@ -229,9 +266,20 @@ document.addEventListener("DOMContentLoaded", () => {
       bar.querySelector(".pct").textContent = percent + "%";
     }
   }
-
+  let currentFocusTabId = null;
+  function setupFocusTabEvents() {
+    const focusEl = DOM.focusTab;
+    if (!focusEl) return;
+    focusEl.onmouseenter = () => (focusEl.style.color = "#4ade80");
+    focusEl.onmouseleave = () => (focusEl.style.color = "white");
+    focusEl.onclick = () => {
+      if (currentFocusTabId)
+        chrome.tabs.update(parseInt(currentFocusTabId), { active: true });
+    };
+  }
   function updateFocusTab(tabData, SESSION_ID) {
     const focusTabId = getFocusTab(tabData, SESSION_ID);
+    currentFocusTabId = focusTabId;
     let focusTitle = "No active tabs";
 
     if (focusTabId && tabData[focusTabId]) {
@@ -243,88 +291,61 @@ document.addEventListener("DOMContentLoaded", () => {
 
     if (focusTitle.length > 40) focusTitle = focusTitle.slice(0, 40) + "...";
 
-    const focusEl = document.getElementById("focusTab");
+    const focusEl = DOM.focusTab;
     if (!focusEl) return;
 
     focusEl.textContent = " " + focusTitle;
     focusEl.style.cursor = "pointer";
     focusEl.style.fontWeight = "bold";
-    focusEl.style.transition = "0.2s";
-    focusEl.title = "Click to switch to your most productive tab";
 
-    focusEl.onmouseenter = () => {
-      focusEl.style.color = "#4ade80";
-    };
-    focusEl.onmouseleave = () => {
-      focusEl.style.color = "white";
-    };
-    focusEl.onclick = () => {
-      if (focusTabId)
-        chrome.tabs.update(parseInt(focusTabId), { active: true });
-    };
+    focusEl.title = "Click to switch to your most productive tab";
   }
 
   // ─── Live update handler ─────────────────────────────────────────────────────
 
   function updateUIFromLive(result) {
+    if (!result.tabData || Object.keys(result.tabData).length === 0) return;
     const metrics = result.focusMetrics;
     const intent = result.intent;
     const tabData = result.tabData;
+    const SESSION_ID = result.SESSION_ID;
     if (!metrics) return;
-    document.getElementById("focus").innerText = metrics.focusScore;
-    document.getElementById("distraction").innerText =
-      metrics.distractionScore ?? 0;
-    document.getElementById("time").textContent = formatTime(metrics.totaltime);
+    DOM.focus.innerText = metrics.focusScore;
+    DOM.distraction.innerText = metrics.distractionScore ?? 0;
+    DOM.time.textContent = formatTime(metrics.totaltime);
 
-    const summaryEl = document.getElementById("summary");
+    const summaryEl = DOM.summary;
     if (summaryEl) {
       summaryEl.innerText = `${generateSummary(intent, metrics.focusScore, metrics.distractionScore)} (${Math.floor(metrics.totaltime / 60000)} mins)`;
     }
 
     updateFocusBar(parseFloat(metrics.focusScore), result.recentSwitch);
 
-    lastActiveTabId = result.activeTabId;
-
     if (intent && intent !== lastIntent) {
       if (!intentCooldown || Date.now() - intentCooldown > 800) {
-        document.getElementById("intent").innerText = intent;
+        DOM.intent.innerText = intent;
         applyIntentColor(intent);
         lastIntent = intent;
         intentCooldown = Date.now();
       }
     }
 
-    if (result.tabData && result.SESSION_ID) {
-      // FIX: update focus tab live so it reflects the current active tab,
-      // not the tab that was active when the popup was opened.
-      updateFocusTab(result.tabData, result.SESSION_ID);
+    if (result.tabData && SESSION_ID) {
+      updateFocusTab(result.tabData, SESSION_ID);
 
-      renderCategories(result.tabData, result.SESSION_ID);
-      renderChart(result.tabData, result.SESSION_ID);
+      renderCategories(result.tabData, SESSION_ID);
+      renderChart(result.tabData, SESSION_ID);
 
       // Update top tabs in-place
-      const topTabs = getTopTabs(result.tabData, result.SESSION_ID);
-      const topTabsEl = document.getElementById("topTabs");
-      if (topTabsEl) {
-        topTabsEl.innerHTML = "";
-        topTabs.forEach(([id, tab]) => {
-          const span = document.createElement("span");
-          span.dataset.id = id;
-          span.className = "topTab";
-          span.textContent = tab.title;
-          span.onclick = () =>
-            chrome.tabs.update(parseInt(id), { active: true });
-          topTabsEl.appendChild(span);
-          topTabsEl.appendChild(document.createElement("br"));
-        });
-      }
+      const topTabs = getTopTabs(result.tabData, SESSION_ID);
+
+      renderTopTabs(DOM.topTabs, topTabs);
     }
   }
 
   // ─── Focus mode toggle ───────────────────────────────────────────────────────
 
-  const btn = document.getElementById("toggleFocus");
-  let isToggling = false;
+  const btn = DOM.toggleFocus;
 
   function updateButton(state) {
     btn.innerText = state ? "Disable Focus Mode" : "Enable Focus Mode";
@@ -337,119 +358,285 @@ document.addEventListener("DOMContentLoaded", () => {
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.focusMode) updateButton(changes.focusMode.newValue);
+    if (changes.SESSION_START) {
+      lastRealScore = 0;
+      lastIntent = "";
+      intentCooldown = 0;
+      chartState.built = false;
+      chartState.SESSION_ID = null;
+      loadUI();
+    }
     if (changes.intent) {
       const newIntent = changes.intent.newValue;
       if (!intentCooldown || Date.now() - intentCooldown > 800) {
-        intentEl.innerText = newIntent;
+        DOM.intent.innerText = newIntent;
         applyIntentColor(newIntent);
         lastIntent = newIntent;
         intentCooldown = Date.now();
       }
     }
+    if (changes.focusMode || changes.focusModeStats) {
+      chrome.storage.local.get(["focusMode", "focusModeStats"], (res) => {
+        if (DOM.focusBadge) {
+          DOM.focusBadge.textContent = res.focusMode
+            ? `Focus Mode ON — ${res.focusModeStats?.blockedCount || 0} blocked`
+            : "Focus Mode OFF";
+          DOM.focusBadge.style.color = res.focusMode ? "#4ade80" : "#6b7280";
+        }
+      });
+    }
   });
 
   btn.addEventListener("click", () => {
-    if (isToggling) return;
-    isToggling = true;
     chrome.storage.local.get(["focusMode"], (res) => {
       const newState = !(res.focusMode || false);
-      chrome.storage.local.set({ focusMode: newState }, () => {
-        if (chrome.runtime.lastError) {
-          console.error(chrome.runtime.lastError);
-          isToggling = false;
-          return;
-        }
-        showToast("Focus Mode: " + (newState ? "ON" : "OFF"));
-        updateButton(newState);
-        isToggling = false;
-      });
+
+      if (newState) {
+        chrome.tabs.query({ currentWindow: true }, (tabs) => {
+          const validTabs = tabs.filter(
+            (t) =>
+              t.url &&
+              !t.url.startsWith("chrome://") &&
+              !t.url.startsWith("chrome-extension://"),
+          );
+
+          const selected = new Set();
+
+          const overlay = document.createElement("div");
+          overlay.style.cssText = `
+          position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:9999;
+          display:flex;flex-direction:column;padding:12px;gap:6px;overflow-y:auto;
+        `;
+
+          const heading = document.createElement("div");
+          heading.style.cssText =
+            "color:white;font-weight:bold;font-size:13px;margin-bottom:2px;";
+          heading.textContent = "Pick up to 3 focus tabs:";
+          overlay.appendChild(heading);
+
+          const subheading = document.createElement("div");
+          subheading.style.cssText =
+            "color:#94a3b8;font-size:11px;margin-bottom:6px;";
+          subheading.textContent = "0 / 3 selected";
+          overlay.appendChild(subheading);
+
+          validTabs.forEach((tab) => {
+            const row = document.createElement("div");
+            row.style.cssText = `
+            background:#1e293b;border:0.5px solid #334155;border-radius:8px;
+            padding:8px 10px;cursor:pointer;color:white;font-size:12px;
+            display:flex;align-items:center;gap:8px;transition:background 0.15s;
+          `;
+
+            const checkbox = document.createElement("div");
+            checkbox.style.cssText = `
+            width:14px;height:14px;border-radius:3px;border:1.5px solid #475569;
+            flex-shrink:0;display:flex;align-items:center;justify-content:center;
+            font-size:10px;transition:all 0.15s;
+          `;
+
+            if (tab.favIconUrl) {
+              const img = document.createElement("img");
+              img.src = tab.favIconUrl;
+              img.style.cssText = "width:14px;height:14px;flex-shrink:0;";
+              img.onerror = () => img.remove();
+              row.appendChild(checkbox);
+              row.appendChild(img);
+            } else {
+              row.appendChild(checkbox);
+            }
+
+            const label = document.createElement("span");
+            label.textContent = (tab.title || tab.url).slice(0, 35);
+            label.title = tab.title || tab.url;
+            row.appendChild(label);
+
+            row.addEventListener("click", () => {
+              if (selected.has(tab.id)) {
+                selected.delete(tab.id);
+                row.style.background = "#1e293b";
+                row.style.borderColor = "#334155";
+                checkbox.style.background = "transparent";
+                checkbox.style.borderColor = "#475569";
+                checkbox.textContent = "";
+              } else {
+                if (selected.size >= 3) {
+                  subheading.style.color = "#ef4444";
+                  subheading.textContent = "Max 3 tabs allowed!";
+                  setTimeout(() => {
+                    subheading.style.color = "#94a3b8";
+                    subheading.textContent = `${selected.size} / 3 selected`;
+                  }, 1200);
+                  return;
+                }
+                selected.add(tab.id);
+                row.style.background = "#1e3a5f";
+                row.style.borderColor = "#3b82f6";
+                checkbox.style.background = "#3b82f6";
+                checkbox.style.borderColor = "#3b82f6";
+                checkbox.textContent = "✓";
+              }
+              subheading.style.color = "#94a3b8";
+              subheading.textContent = `${selected.size} / 3 selected`;
+            });
+
+            overlay.appendChild(row);
+          });
+
+          // Confirm button
+          const confirmBtn = document.createElement("button");
+          confirmBtn.textContent = "Start Focus Mode";
+          confirmBtn.style.cssText = `
+          margin-top:8px;padding:8px;border-radius:8px;border:none;
+          background:#3b82f6;color:white;font-size:13px;cursor:pointer;
+        `;
+          confirmBtn.addEventListener("click", () => {
+            if (selected.size === 0) {
+              subheading.style.color = "#ef4444";
+              subheading.textContent = "Pick at least 1 tab!";
+              setTimeout(() => {
+                subheading.style.color = "#94a3b8";
+                subheading.textContent = `${selected.size} / 3 selected`;
+              }, 1200);
+              return;
+            }
+            overlay.remove();
+            const focusTabIds = [...selected];
+            chrome.storage.local.set({ focusMode: true, focusTabIds }, () => {
+              showToast(
+                `Focus Mode: ON — ${focusTabIds.length} tab${focusTabIds.length > 1 ? "s" : ""} whitelisted`,
+              );
+              updateButton(true);
+            });
+          });
+          overlay.appendChild(confirmBtn);
+
+          // Cancel
+          const cancel = document.createElement("div");
+          cancel.textContent = "Cancel";
+          cancel.style.cssText = `
+          color:#94a3b8;font-size:12px;text-align:center;
+          cursor:pointer;padding:6px;
+        `;
+          cancel.onclick = () => overlay.remove();
+          overlay.appendChild(cancel);
+
+          document.body.appendChild(overlay);
+        });
+      } else {
+        btn.disabled = true;
+        chrome.storage.local.set({ focusMode: false }, () => {
+          showToast("Focus Mode: OFF");
+          updateButton(false);
+          btn.disabled = false;
+        });
+      }
     });
   });
 
-  // ─── Session reset ───────────────────────────────────────────────────────────
-
-  document.getElementById("resetSession").addEventListener("click", () => {
+  DOM.resetSession.addEventListener("click", () => {
     if (!confirm("Reset your session data?")) return;
     chrome.storage.local.set(
-      { tabData: {}, intent: "Fresh Start", SESSION_START: Date.now() },
+      {
+        tabData: {},
+        intent: "Fresh Start",
+        SESSION_START: Date.now(),
+        focusMode: false,
+      },
       () => {
         chrome.runtime.reload();
       },
     );
   });
 
-  // ─── Initial load ────────────────────────────────────────────────────────────
-
   function loadUI() {
     chrome.storage.local.get(
-      ["tabData", "intent", "SESSION_START", "focusMetrics"],
+      [
+        "tabData",
+        "intent",
+        "SESSION_START",
+        "focusMetrics",
+        "focusMode",
+        "focusModeStats",
+      ],
       (result) => {
         const SESSION_START = result.SESSION_START || 0;
         const SESSION_ID = SESSION_START;
         const intent = result.intent || "Unknown";
         const metrics = result.focusMetrics;
 
+        // Focus badge — always render
+        if (DOM.focusBadge) {
+          DOM.focusBadge.textContent = result.focusMode
+            ? `Focus Mode ON — ${result.focusModeStats?.blockedCount || 0} blocked`
+            : "Focus Mode OFF";
+          DOM.focusBadge.style.color = result.focusMode ? "#4ade80" : "#6b7280";
+        }
+
         // Filter to current session
         const rawTabData = result.tabData || {};
         const tabData = {};
         for (let id in rawTabData) {
           const tab = rawTabData[id];
-          if (!tab.lastActive || tab.lastActive < SESSION_START) continue;
+          if (!tab || tab.sessionId !== SESSION_ID) continue;
           tabData[id] = tab;
         }
 
         if (intent !== lastIntent) {
-          document.getElementById("intent").innerText = intent;
+          DOM.intent.innerText = intent;
           applyIntentColor(intent);
           lastIntent = intent;
         }
 
         updateFocusTab(tabData, SESSION_ID);
+        renderTopTabs(DOM.topTabs, getTopTabs(tabData, SESSION_ID));
 
-        const topTabs = getTopTabs(tabData, SESSION_ID);
-        const topTabsEl = document.getElementById("topTabs");
-        if (topTabsEl) {
-          topTabsEl.innerHTML = "";
-          topTabs.forEach(([id, tab]) => {
-            const span = document.createElement("span");
-            span.dataset.id = id;
-            span.className = "topTab";
-            span.textContent = tab.title;
-            span.onclick = () =>
-              chrome.tabs.update(parseInt(id), { active: true });
-            topTabsEl.appendChild(span);
-            topTabsEl.appendChild(document.createElement("br"));
-          });
-        }
-
-        if (metrics) {
+        // Metrics — reset bar if no data, otherwise populate
+        if (!metrics || metrics.totaltime === 0) {
+          lastRealScore = 0;
+          const bar = DOM.focusBar;
+          if (bar) {
+            bar.style.transition = "none";
+            bar.style.width = "0%";
+            applyBarColor(bar, 0);
+          }
+          DOM.focus.innerText = "0";
+          DOM.distraction.innerText = "0";
+          DOM.time.textContent = "0s";
+          DOM.summary.innerText = "Start browsing to see insights";
+        } else {
           const score = parseFloat(metrics.focusScore);
-          document.getElementById("focus").innerText = metrics.focusScore;
-          document.getElementById("distraction").innerText =
-            metrics.distractionScore ?? 0;
-          document.getElementById("time").textContent = formatTime(
-            metrics.totaltime,
-          );
-          document.getElementById("summary").innerText =
-            metrics.totaltime > 0
-              ? `${generateSummary(intent, score, metrics.distractionScore)} (${Math.floor(metrics.totaltime / 60000)} mins)`
-              : "Start browsing to see insights";
-
+          DOM.focus.innerText = metrics.focusScore;
+          DOM.distraction.innerText = metrics.distractionScore ?? 0;
+          DOM.time.textContent = formatTime(metrics.totaltime);
+          DOM.summary.innerText = `${generateSummary(intent, score, metrics.distractionScore)} (${Math.floor(metrics.totaltime / 60000)} mins)`;
           updateFocusBar(score);
         }
 
-        renderCategories(tabData, SESSION_ID);
-        renderChart(tabData, SESSION_ID);
+        // Categories — show empty state if no tabs yet
+        if (Object.keys(tabData).length === 0) {
+          if (DOM.categories)
+            DOM.categories.innerHTML = `
+  <div style="opacity:0.7;font-size:12px;">
+     
+  </div>
+`;
+          if (DOM.chart) {
+            DOM.chart.innerHTML = "<p>No data yet</p>";
+            chartState.built = false;
+          }
+        } else {
+          renderCategories(tabData, SESSION_ID);
+          renderChart(tabData, SESSION_ID);
+        }
+
+        console.log("UI Loaded");
       },
     );
-    console.log("UI Loaded");
   }
 
   loadUI();
-
-  // ─── Message listener ────────────────────────────────────────────────────────
-
-  let lastEventTime = 0;
+  setupFocusTabEvents();
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === "LIVE_UPDATE") {
